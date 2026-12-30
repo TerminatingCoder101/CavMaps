@@ -1,0 +1,21 @@
+{
+  "name": "@cavmaps/database",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "migrate": "node --env-file-if-exists=../../.env ./scripts/migrate.mjs",
+    "import": "node --env-file-if-exists=../../.env ./scripts/import.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.8",
+    "@electric-sql/pglite-postgis": "^0.2.8"
+  },
+  "exports": {
+    "./connection": "./src/connection.mjs",
+    "./campus": "./src/campus.mjs"
+  }
+}

@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: cavmaps-api
+    runtime: node
+    plan: starter
+    buildCommand: npm ci --include=dev && npm run build -w @cavmaps/types && npm run build -w @cavmaps/routing-core && npm run build -w @cavmaps/api
+    startCommand: npm run start -w @cavmaps/api
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "24"
+      - key: DATABASE_URL
+        sync: false
+      - key: REMINDER_DATABASE_URL
+        sync: false
+      - key: TRUSTED_PROXY_CIDRS
+        sync: false
+      - key: EXPO_ACCESS_TOKEN
+        sync: false

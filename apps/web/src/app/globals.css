@@ -1,0 +1,40 @@
+:root {
+  --navy: #232d4b;
+  --orange: #e57200;
+  --teal: #007681;
+  --ink: #141820;
+  --muted: #5c6578;
+  --surface: #ffffff;
+  --surface-glass: rgba(255, 255, 255, 0.86);
+  --border: rgba(35, 45, 75, 0.1);
+  --shadow: 0 10px 40px rgba(20, 24, 32, 0.14);
+  --radius: 16px;
+  --font-ui: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Newsreader", Georgia, serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  color: var(--ink);
+  background: #dfe5ee;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input {
+  font-family: inherit;
+}
+
+a {
+  color: inherit;
+}

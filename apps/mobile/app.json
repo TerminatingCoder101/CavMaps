@@ -1,0 +1,54 @@
+{
+  "expo": {
+    "name": "CavMaps",
+    "slug": "cavmaps",
+    "version": "0.1.0",
+    "platforms": [
+      "ios",
+      "android"
+    ],
+    "orientation": "default",
+    "scheme": "cavmaps",
+    "userInterfaceStyle": "dark",
+    "icon": "./assets/icon.png",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "edu.virginia.cavmaps",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "CavMaps uses your location to show where you are on Grounds and to start walking directions.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "CavMaps uses your location for turn-by-turn campus navigation."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FFFFFF"
+      },
+      "package": "edu.virginia.cavmaps",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow CavMaps to use your location for campus navigation."
+        }
+      ],
+      "expo-asset",
+      "expo-notifications",
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#FFFFFF"
+        }
+      ]
+    ],
+    "extra": {}
+  }
+}

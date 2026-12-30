@@ -1,0 +1,13 @@
+{
+  "cli": { "appVersionSource": "remote" },
+  "build": {
+    "simulator": { "ios": { "simulator": true } },
+    "preview": {
+      "env": { "EXPO_PUBLIC_BUS_PUSH": "true" },
+      "distribution": "internal",
+      "android": { "buildType": "apk" }
+    },
+    "production": { "autoIncrement": true, "env": { "EXPO_PUBLIC_BUS_PUSH": "true" } }
+  },
+  "submit": { "production": {} }
+}

@@ -1,0 +1,17 @@
+{
+  "construction": [],
+  "_schema": {
+    "id": "string",
+    "name": "string",
+    "geometry": "GeoJSON Geometry",
+    "type": "road_closure | sidewalk_closure | building_closure | construction_zone | restricted_area | temporary_path | temporary_entrance",
+    "startDate": "ISO-8601",
+    "endDate": "ISO-8601",
+    "affectedModes": ["walk", "bike", "drive", "transit"],
+    "severity": "low | medium | high | closed",
+    "description": "string",
+    "source": "string",
+    "lastUpdated": "ISO-8601"
+  },
+  "_note": "Populate from UVA GES / city closure permits. Empty until Phase 7; expired events must not affect routing."
+}

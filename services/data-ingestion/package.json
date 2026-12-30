@@ -1,0 +1,20 @@
+{
+  "name": "@cavmaps/data-ingestion",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "ingest": "tsx src/cli.ts all",
+    "ingest:osm": "tsx src/cli.ts osm",
+    "ingest:gtfs": "tsx src/cli.ts gtfs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@cavmaps/types": "*",
+    "tsx": "^4.19.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "typescript": "^5.7.3"
+  }
+}

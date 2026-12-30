@@ -1,0 +1,27 @@
+node_modules/
+dist/
+apps/mobile/dist/
+.next/
+apps/web/public/maplibre/
+.turbo/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.DS_Store
+coverage/
+*.log
+
+# Large raw downloads (regenerate via npm run ingest)
+data/osm/*.json
+data/transit/uva-gtfs.zip
+data/transit/gtfs/
+
+# Generated caches
+data/.cache/
+*.geojson.tmp
+
+# Expo local state and generated native projects
+apps/mobile/.expo/
+apps/mobile/ios/
+apps/mobile/android/

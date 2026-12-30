@@ -1,0 +1,112 @@
+.shell {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  overflow: hidden;
+  background:
+    radial-gradient(1200px 600px at 10% -10%, rgba(229, 114, 0, 0.12), transparent 55%),
+    radial-gradient(900px 500px at 90% 0%, rgba(0, 118, 129, 0.1), transparent 50%),
+    linear-gradient(180deg, #e8edf5 0%, #d5dde8 100%);
+}
+
+.topChrome {
+  z-index: 5;
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 14px 16px 10px;
+  pointer-events: none;
+}
+
+.topChrome > * {
+  pointer-events: auto;
+}
+
+.brandBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 4px;
+}
+
+.brand {
+  font-family: var(--font-display);
+  font-size: 1.55rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--navy);
+  line-height: 1.1;
+}
+
+.brandSub {
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.mapStage {
+  position: relative;
+  min-height: 0;
+  margin: 0 12px 12px;
+  border-radius: 22px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+}
+
+.floatingLeft {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  z-index: 3;
+}
+
+.floatingRight {
+  position: absolute;
+  right: 14px;
+  bottom: 18px;
+  z-index: 3;
+}
+
+.statusBanner {
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  z-index: 4;
+  background: rgba(35, 45, 75, 0.92);
+  color: white;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  box-shadow: var(--shadow);
+}
+
+@media (max-width: 720px) {
+  .topChrome {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    padding: 12px 12px 8px;
+  }
+
+  .brandBlock {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 10px;
+  }
+
+  .brand {
+    font-size: 1.35rem;
+  }
+
+  .mapStage {
+    margin: 0 8px 8px;
+    border-radius: 18px;
+  }
+}

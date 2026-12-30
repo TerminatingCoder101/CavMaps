@@ -1,0 +1,63 @@
+{
+  "name": "cavmaps",
+  "private": true,
+  "version": "0.1.0",
+  "description": "UVA campus navigation platform — Apple Maps–style routing for Grounds",
+  "workspaces": [
+    "apps/web",
+    "services/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev -w @cavmaps/web",
+    "dev:api": "npm run dev -w @cavmaps/api",
+    "dev:mobile": "npm run start --prefix apps/mobile --",
+    "build:mobile": "npm run export --prefix apps/mobile --",
+    "build": "npm run build -w @cavmaps/types && npm run build -w @cavmaps/routing-core && npm run build -w @cavmaps/api && npm run build -w @cavmaps/web",
+    "typecheck:mobile": "npm run typecheck --prefix apps/mobile --",
+    "ingest": "npm run ingest -w @cavmaps/data-ingestion",
+    "ingest:osm": "npm run ingest:osm -w @cavmaps/data-ingestion",
+    "ingest:gtfs": "npm run ingest:gtfs -w @cavmaps/data-ingestion --",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "db:up": "docker compose up -d postgis",
+    "db:down": "docker compose down",
+    "db:migrate": "npm run migrate -w @cavmaps/database",
+    "dev:mobile:local": "npm run start:local --prefix apps/mobile --",
+    "dev:mobile:lan": "npm run start:lan --prefix apps/mobile --",
+    "dev:ios": "npm run ios --prefix apps/mobile --",
+    "dev:android": "npm run android --prefix apps/mobile --",
+    "run:ios": "npm run native:ios --prefix apps/mobile --",
+    "run:ios:device": "npm run native:ios:device --prefix apps/mobile --",
+    "run:android": "npm run native:android --prefix apps/mobile --",
+    "test:routing": "npm run build -w @cavmaps/routing-core && node --import tsx --test services/api/tests/routing.test.ts",
+    "test:navigation": "node --import tsx --test services/api/tests/navigation.test.ts",
+    "test:mobile": "npm run test --prefix apps/mobile --",
+    "test:transit": "npm run build -w @cavmaps/types && npm run build -w @cavmaps/routing-core && node --import tsx --test services/api/tests/transit.test.ts",
+    "dev:mobile:tunnel": "npm run start:tunnel --prefix apps/mobile --",
+    "login:mobile": "npm run login --prefix apps/mobile --",
+    "doctor:mobile": "npm run doctor --prefix apps/mobile --",
+    "predev:api": "npm run build -w @cavmaps/types && npm run build -w @cavmaps/routing-core",
+    "db:import": "npm run import -w @cavmaps/database",
+    "test:security": "npm run build -w @cavmaps/types && npm run build -w @cavmaps/routing-core && node --import tsx --test services/api/tests/security.test.ts",
+    "test:database": "node --test packages/database/tests/security.test.mjs",
+    "test": "npm run build -w @cavmaps/types && npm run build -w @cavmaps/routing-core && node --import tsx --test services/api/tests/*.test.ts && npm run test:database"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "license": "MIT",
+  "overrides": {
+    "postcss": "^8.5.23",
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.8"
+    }
+  },
+  "devDependencies": {
+    "next": "^15.1.4"
+  },
+  "dependencies": {
+    "expo": "^58.1.5",
+    "react": "19.3.0",
+    "react-native": "0.88.2"
+  }
+}

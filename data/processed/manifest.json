@@ -1,0 +1,8 @@
+{
+  "generatedAt": "2026-10-02T17:52:26.909Z",
+  "sources": {
+    "osm": "OpenStreetMap Overpass (ODbL)",
+    "gtfs": "UVA TransLoc GTFS (https://uva.transloc.com/Secure/Admin/Reports/GTFSDownload.aspx)"
+  },
+  "note": "Indoor rooms/entrances are scaffolded for later authoritative UVA GES data."
+}

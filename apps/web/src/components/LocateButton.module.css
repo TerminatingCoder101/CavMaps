@@ -1,0 +1,21 @@
+.btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  color: var(--navy);
+  box-shadow: 0 8px 24px rgba(20, 24, 32, 0.12);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.btn:hover {
+  background: white;
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
