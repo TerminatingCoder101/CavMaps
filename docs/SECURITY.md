@@ -55,7 +55,8 @@ saved-route tables or cloud location histories.
    `NODE_ENV=production` behind an HTTPS ingress. Set `TRUSTED_PROXY_CIDRS` to the
    specific ingress ranges and ensure the upstream port is reachable only from
    that ingress. The ingress must overwrite forwarded headers. The API rejects
-   production HTTP requests; leave proxy trust unset for direct connections.
+   production HTTP requests by default. Leave proxy trust unset for direct
+   connections. For Render Free, use the exception below.
 7. Set `CORS_ORIGIN` to the exact web origin(s), comma-separated. Mobile requests
    do not need browser CORS. CORS is not authorization.
 8. In `apps/mobile/.env` or the EAS environment set `EXPO_PUBLIC_API_URL` to the
@@ -71,6 +72,25 @@ saved-route tables or cloud location histories.
 `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` are intentionally
 not required: this client accesses Supabase through the existing API. Never add a
 service-role key, database password or admin credential to either public client.
+
+### Render Free web service
+
+Set the non-secret `RENDER_EDGE_TLS=true` only on the Free web service. Leave
+`TRUSTED_PROXY_CIDRS` unset. The exception requires `NODE_ENV=production` and
+[Render's runtime flags](https://render.com/docs/environment-variables)
+`RENDER=true` and `RENDER_SERVICE_TYPE=web`. These flags do not identify the plan.
+[Render redirects public HTTP and terminates TLS](https://render.com/docs/web-services).
+[Free web services cannot receive private network traffic](https://render.com/docs/free).
+Remove the opt-in and reassess ingress before changing plans, enabling private
+access or moving hosts. Any direct HTTP connection would bypass edge TLS.
+
+Fastify accepts internal HTTP including `GET /health` and keeps HSTS enabled.
+Proxy trust is disabled in this mode even if CIDRs are configured. Client IPs
+identify the immediate peer, so users may share rate limits. Health checks have
+a separate rate limit. Reassess secure cookies and redirects before introducing
+them because Fastify sees HTTP. PostgreSQL certificate verification is independent.
+
+### Local database
 
 A local Docker database is optional. Set `CAVMAPS_DB_PASSWORD` yourself, run
 `npm run db:up`, and use the `cavmaps_owner` database owner to migrate and provision

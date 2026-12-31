@@ -85,18 +85,64 @@ test('release API configuration rejects HTTP, local hosts, credentials and malfo
   assert.equal(validateApiUrl('https://api.example.com/',true),'https://api.example.com');assert.equal(validateApiUrl('http://192.168.1.1:4000',false),'http://192.168.1.1:4000');
 });
 
-test('production rejects spoofed HTTPS and accepts only a configured trusted proxy',async()=>{
-  const oldMode=process.env.NODE_ENV,oldProxy=process.env.TRUSTED_PROXY_CIDRS;
-  process.env.NODE_ENV='production';delete process.env.TRUSTED_PROXY_CIDRS;
+function productionEnv(t: import('node:test').TestContext) {
+  for (const key of ['NODE_ENV','RENDER','RENDER_SERVICE_TYPE','RENDER_EDGE_TLS','TRUSTED_PROXY_CIDRS']) {
+    const previous = process.env[key];
+    delete process.env[key];
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  process.env.NODE_ENV = 'production';
+}
+
+const renderFlags = { RENDER: 'true', RENDER_SERVICE_TYPE: 'web', RENDER_EDGE_TLS: 'true' };
+const spoofed = { 'x-forwarded-proto': 'https', 'x-forwarded-for': '192.0.2.1', forwarded: 'proto=https' };
+
+test('Render edge TLS accepts probes and API calls without trusting forwarded headers',async t=>{
+  productionEnv(t);
+  Object.assign(process.env, renderFlags, { TRUSTED_PROXY_CIDRS: '127.0.0.1/32' });
+  const app=await buildApp(store(),undefined,{rateMax:1});
+  t.after(()=>app.close());
+  app.get('/peer',req=>({ip:req.ip,protocol:req.protocol}));
+  const peer=await app.inject({url:'/peer',remoteAddress:'127.0.0.1',headers:spoofed});
+  assert.deepEqual(peer.json(),{ip:'127.0.0.1',protocol:'http'});
+  assert.equal(peer.headers['strict-transport-security'],'max-age=31536000');
+  assert.equal((await app.inject('/v1/buildings')).statusCode,429);
+  const probe=await app.inject('/health');
+  assert.equal(probe.statusCode,200);
+  assert.equal(probe.json().ok,true);
+  assert.equal((await app.inject({url:'/health',headers:spoofed})).statusCode,429);
+});
+
+test('incomplete or incorrect Render flags keep production HTTPS enforcement',async t=>{
+  productionEnv(t);
+  for (const [key,invalid] of Object.entries({RENDER:'false',RENDER_SERVICE_TYPE:'worker',RENDER_EDGE_TLS:'TRUE'})) {
+    for (const value of [undefined,invalid]) {
+      Object.assign(process.env,renderFlags);
+      if(value===undefined) delete process.env[key];
+      else process.env[key]=value;
+      const app=await buildApp(store());
+      try {
+        assert.equal((await app.inject('/health')).statusCode,426,key);
+        assert.equal((await app.inject({url:'/v1/buildings',headers:spoofed})).statusCode,426,key);
+      } finally {await app.close();}
+    }
+  }
+});
+
+test('production rejects spoofed HTTPS and accepts only a configured trusted proxy',async t=>{
+  productionEnv(t);
   let app=await buildApp(store());
   try {
-    assert.equal((await app.inject({url:'/health',headers:{'x-forwarded-proto':'https'}})).statusCode,426);
+    assert.equal((await app.inject('/health')).statusCode,426);
+    assert.equal((await app.inject({url:'/health',headers:spoofed})).statusCode,426);
     await app.close();process.env.TRUSTED_PROXY_CIDRS='127.0.0.1/32';app=await buildApp(store());
     assert.equal((await app.inject({url:'/health',remoteAddress:'127.0.0.1',headers:{'x-forwarded-proto':'https'}})).statusCode,200);
     assert.equal((await app.inject({url:'/health',remoteAddress:'192.0.2.1',headers:{'x-forwarded-proto':'https'}})).statusCode,426);
   } finally {
-    await app.close();if(oldMode===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=oldMode;
-    if(oldProxy===undefined)delete process.env.TRUSTED_PROXY_CIDRS;else process.env.TRUSTED_PROXY_CIDRS=oldProxy;
+    await app.close();
   }
 });
 

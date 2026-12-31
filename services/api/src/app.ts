@@ -16,11 +16,14 @@ import { UtsRealtime } from './transit/realtime.js';
 
 export async function buildApp(store: DataStore, closures = new ClosureStore(), options: { logger?: boolean; rateMax?: number; transitRequest?: typeof fetch } = {}) {
   const production = process.env.NODE_ENV === 'production';
+  // Render Free has no private ingress. Reassess before changing plans (docs/SECURITY.md).
+  const renderEdgeTls = production && process.env.RENDER === 'true'
+    && process.env.RENDER_SERVICE_TYPE === 'web' && process.env.RENDER_EDGE_TLS === 'true';
   const trusted = process.env.TRUSTED_PROXY_CIDRS?.split(',').map(s=>s.trim()).filter(Boolean);
   const app = Fastify({
     logger: options.logger ?? false, logController: new LogController({ disableRequestLogging:true }),
     bodyLimit: 8192, requestTimeout: 15000,
-    trustProxy: trusted?.length ? trusted : false,
+    trustProxy: !renderEdgeTls && trusted?.length ? trusted : false,
     ajv: {customOptions: {coerceTypes:false,removeAdditional:false}},
   });
   await app.register(cors, { origin: process.env.CORS_ORIGIN?.split(',').filter(Boolean) ?? (production ? false : ['http://localhost:3000']), methods:['GET','POST'], credentials:false });
@@ -30,7 +33,7 @@ export async function buildApp(store: DataStore, closures = new ClosureStore(), 
     reply.header('X-Content-Type-Options','nosniff');
     if(production) {
       reply.header('Strict-Transport-Security','max-age=31536000');
-      if(req.protocol!=='https') return reply.code(426).send({error:'HTTPS is required.'});
+      if(!renderEdgeTls && req.protocol!=='https') return reply.code(426).send({error:'HTTPS is required.'});
     }
   });
   app.setErrorHandler((error,req,reply)=>{
@@ -52,7 +55,7 @@ export async function buildApp(store: DataStore, closures = new ClosureStore(), 
   app.decorate('routingEngine',createRoutingEngine(store));
   app.decorate('closures',closures);
   app.decorate('uts',new UtsRealtime(options.transitRequest));
-  registerHealth(app); registerStreetView(app); registerLayers(app); registerSearch(app);
+  registerHealth(app, renderEdgeTls); registerStreetView(app); registerLayers(app); registerSearch(app);
   registerBuildings(app); registerTransit(app); registerRoute(app);
   app.get('/v1/closures',async(_req,reply)=>{
     reply.header('Cache-Control','no-store');

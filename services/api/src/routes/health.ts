@@ -1,7 +1,9 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyContextConfig, FastifyInstance } from "fastify";
 
-export function registerHealth(app: FastifyInstance): void {
-  app.get("/health", async () => ({
+export function registerHealth(app: FastifyInstance, isolateProbes: boolean): void {
+  // A route-specific limiter inherits the global limits with a separate counter.
+  const config: FastifyContextConfig = isolateProbes ? { rateLimit: {} } : {};
+  app.get("/health", { config }, async () => ({
     ok: true,
     service: "cavmaps-api",
     phase: 2,
