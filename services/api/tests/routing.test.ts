@@ -147,3 +147,61 @@ test('ranking reserves fastest then shortest and labels identical paths honestly
   assert.equal(single.length,2);assert.match(single[1]!.label,/same as fastest/);
   assert.notEqual(single[0]!.id,single[1]!.id);
 });
+
+test('multi-goal searches settle improved paths, respect closures and preserve one-way access', async () => {
+  const { pathsToGoals } = await import('@cavmaps/routing-core');
+  const { graph } = buildModeGraph([
+    line('slow', [a,c], { highway:'living_street', oneway:'yes' }),
+    line('fast', [a,b,c,d], { highway:'primary', oneway:'yes' }),
+  ], 'drive');
+  const [start, middle, via, end] = [...graph.nodes.keys()] as [string,string,string,string];
+  const goals = [end, via, middle];
+  for (const objective of ['fastest','shortest'] as const) {
+    const constraints = { mode:'drive' as const, objective, applyConstruction:true };
+    const paths = pathsToGoals(graph,start,goals,constraints);
+    for (const goal of goals) assert.deepEqual(paths.get(goal), aStar(graph,start,goal,constraints));
+  }
+  assert.deepEqual(pathsToGoals(graph,start,goals,{mode:'drive'}).get(end)?.nodeIds,[start,via,middle,end]);
+  assert.equal(pathsToGoals(graph,end,[start,middle],{mode:'drive'}).size,0);
+  const blocked = pathsToGoals(graph,start,goals,{mode:'drive',isBlocked:(_,to)=>to[0]===b[0]});
+  assert.deepEqual(blocked.get(end)?.nodeIds,[start,middle,end]);
+  assert.equal(blocked.has(via),false);
+});
+
+test('unchanged snapshots reuse graphs, changed access tags and closure callbacks take effect', async () => {
+  const {refreshRoutingEngine} = await import('../src/routing/engine.js');
+  const data = fixture();
+  const engine = createRoutingEngine(data);
+  const next = structuredClone(data);
+  assert.equal(await refreshRoutingEngine(engine,data,next),engine);
+  const req = {origin:point(a),destination:point(d),mode:'drive' as const};
+  const original = engine.route(req);
+  assert.ok(Array.isArray(original));
+  assert.ok(!Array.isArray(engine.route(req,()=>true)));
+  assert.deepEqual(engine.route(req),original);
+  next.roads.features[0] = line('road',[b,c],{highway:'residential',oneway:'-1'});
+  const updated = await refreshRoutingEngine(engine,data,next);
+  assert.notEqual(updated,engine);
+  assert.ok(!Array.isArray(updated.route(req)));
+  assert.ok(Array.isArray(updated.route({...req,origin:point(d),destination:point(a)})));
+});
+
+test('vehicle radius queries include east-west candidates and exclude outside nodes', async () => {
+  const {NodeSpatialIndex} = await import('@cavmaps/routing-core');
+  const index = new NodeSpatialIndex();
+  index.insert({id:'inside',lon:-78.5044,lat:38.03,kind:'junction'});
+  index.insert({id:'outside',lon:-78.504,lat:38.03,kind:'junction'});
+  assert.deepEqual(index.within(-78.51,38.03,500).map(hit=>hit.node.id),['inside']);
+});
+
+test('stairs-only endpoints remain walkable but cannot serve a wheelchair route', () => {
+  const data=fixture();
+  data.paths=fc([line('steps',[a,b],{highway:'steps'}),line('path',[b,c])]);
+  const engine=createRoutingEngine(data);
+  const req={mode:'walk' as const,origin:point(c),destination:point(a),alternatives:true};
+  assert.ok(Array.isArray(engine.route(req)));
+  for (const accessibility of [{wheelchair:true},{avoidStairs:true}]) {
+    assert.ok(!Array.isArray(engine.route({...req,accessibility})));
+    assert.ok(Array.isArray(engine.route({...req,accessibility,destination:point(b)})));
+  }
+});

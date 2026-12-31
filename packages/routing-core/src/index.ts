@@ -1,3 +1,4 @@
+import { Frontier } from "./frontier.js";
 import type { TravelMode } from "@cavmaps/types";
 
 /** Mode-agnostic routing graph — built from PostGIS / GeoJSON, consumed by A*. */
@@ -134,7 +135,6 @@ export function haversineMeters(
 
 /**
  * A* shortest path on the campus routing graph.
- * Phase 2+ will wire real pedestrian/bike/drive graphs; Phase 1 ships the engine stub.
  */
 export function aStar(
   graph: RoutingGraph,
@@ -142,85 +142,62 @@ export function aStar(
   goalId: string,
   constraints: PathConstraints,
 ): PathResult | null {
-  const start = graph.nodes.get(startId);
-  const goal = graph.nodes.get(goalId);
-  if (!start || !goal) return null;
+  return pathsToGoals(graph, startId, [goalId], constraints).get(goalId) ?? null;
+}
 
+/**
+ * Share one traversal across nearby road destinations. Distance to the first
+ * target is a consistent potential for every edge at the mode's speed bound.
+ * For any other target, subtracting that target's potential is a constant
+ * shift of all priorities, so its first pop also settles the optimal cost.
+ */
+export function pathsToGoals(graph: RoutingGraph, startId: string, goalIds: string[], constraints: PathConstraints) {
+  const results = new Map<string, PathResult>();
+  const remaining = new Set(goalIds.filter(id => graph.nodes.has(id)));
+  const goal = graph.nodes.get(remaining.values().next().value ?? "");
+  if (!graph.nodes.has(startId) || !goal) return results;
   const maxSpeed = constraints.mode === "bike" ? 4.2 : constraints.mode === "drive" ? 13.9 : 1.4;
   const estimate = (a: GraphNode, b: GraphNode) => constraints.objective === "shortest" ? haversineMeters(a.lon,a.lat,b.lon,b.lat) : heuristic(a,b,maxSpeed);
-  const open = new Set<string>([startId]);
-  const cameFrom = new Map<string, { nodeId: string; edgeId: string }>();
-  const gScore = new Map<string, number>([[startId, 0]]);
-  const fScore = new Map<string, number>([[startId, estimate(start, goal)]]);
-  const timeScore = new Map<string, number>([[startId, 0]]);
-  const distScore = new Map<string, number>([[startId, 0]]);
+  const open = new Frontier();
+  open.offer(startId, 0);
+  const scores = new Map<string, { cost: number; distance: number; time: number; via?: GraphEdge }>();
+  scores.set(startId, { cost: 0, distance: 0, time: 0 });
 
-  while (open.size > 0) {
-    let current: string | null = null;
-    let bestF = Infinity;
-    for (const id of open) {
-      const f = fScore.get(id) ?? Infinity;
-      if (f < bestF) {
-        bestF = f;
-        current = id;
+  for (;;) {
+    const current = open.pop();
+    if (current === undefined) return results;
+    const score = scores.get(current)!;
+    if (remaining.delete(current)) {
+      const nodeIds = [current], edgeIds: string[] = [];
+      for (let edge = score.via; edge; edge = scores.get(edge.from)!.via) {
+        edgeIds.push(edge.id);
+        nodeIds.push(edge.from);
       }
+      results.set(current, { nodeIds: nodeIds.reverse(), edgeIds: edgeIds.reverse(),
+        distanceMeters: score.distance, durationSeconds: score.time });
+      if (!remaining.size) return results;
     }
-    if (!current) break;
-    if (current === goalId) {
-      return reconstruct(cameFrom, distScore, timeScore, current);
-    }
-    open.delete(current);
 
     const edges = graph.outgoing.get(current) ?? [];
     for (const edge of edges) {
       if (!edgeAllowed(edge, constraints)) continue;
-      const from=graph.nodes.get(edge.from)!, to=graph.nodes.get(edge.to)!;
-      if(constraints.isBlocked?.([from.lon,from.lat],[to.lon,to.lat],edge.mode === "indoor" ? "walk" : edge.mode)) continue;
       const time = edgeCost(edge, constraints);
       const cost = constraints.objective === "shortest" ? edge.distanceMeters : time;
       const penalty = constraints.penalizedSegments?.has(`${edge.from}>${edge.to}`) ? 3 : 1;
-      const tentative = (gScore.get(current) ?? Infinity) + cost * penalty;
-      if (tentative < (gScore.get(edge.to) ?? Infinity)) {
-        cameFrom.set(edge.to, { nodeId: current, edgeId: edge.id });
-        gScore.set(edge.to, tentative);
-        timeScore.set(edge.to, (timeScore.get(current) ?? 0) + time);
-        distScore.set(
-          edge.to,
-          (distScore.get(current) ?? 0) + edge.distanceMeters,
-        );
-        const neighbor = graph.nodes.get(edge.to);
-        if (!neighbor) continue;
-        fScore.set(edge.to, tentative + estimate(neighbor, goal));
-        open.add(edge.to);
+      const tentative = score.cost + cost * penalty;
+      if (tentative >= (scores.get(edge.to)?.cost ?? Infinity)) continue;
+      const neighbor = graph.nodes.get(edge.to);
+      if (!neighbor) continue;
+      if (constraints.isBlocked) {
+        const from = graph.nodes.get(current)!;
+        if (constraints.isBlocked([from.lon,from.lat], [neighbor.lon,neighbor.lat],
+            edge.mode === "indoor" ? "walk" : edge.mode)) continue;
       }
+      scores.set(edge.to, { cost: tentative, distance: score.distance + edge.distanceMeters,
+        time: score.time + time, via: edge });
+      open.offer(edge.to, tentative + estimate(neighbor, goal));
     }
   }
-
-  return null;
-}
-
-function reconstruct(
-  cameFrom: Map<string, { nodeId: string; edgeId: string }>,
-  distScore: Map<string, number>,
-  gScore: Map<string, number>,
-  current: string,
-): PathResult {
-  const nodeIds = [current];
-  const edgeIds: string[] = [];
-  while (cameFrom.has(current)) {
-    const prev = cameFrom.get(current)!;
-    edgeIds.push(prev.edgeId);
-    current = prev.nodeId;
-    nodeIds.push(current);
-  }
-  nodeIds.reverse();
-  edgeIds.reverse();
-  return {
-    nodeIds,
-    edgeIds,
-    distanceMeters: distScore.get(nodeIds[nodeIds.length - 1]!) ?? 0,
-    durationSeconds: gScore.get(nodeIds[nodeIds.length - 1]!) ?? 0,
-  };
 }
 
 /** Find nearest graph node to a lon/lat (linear scan — fine until graph is huge). */

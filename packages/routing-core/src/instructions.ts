@@ -49,7 +49,7 @@ export function pathToWalkInstructions(
   path: PathResult,
   mode: TravelMode = "walk",
 ): { steps: RouteStep[]; geometry: GeoLineString } {
-  const edgeMap = new Map([...graph.outgoing.values()].flat().map(e => [e.id, e]));
+  const edges = path.edgeIds.map((id, i) => graph.outgoing.get(path.nodeIds[i]!)?.find(e => e.id === id));
   const coords: [number, number][] = [];
   const nodes = path.nodeIds
     .map((id) => graph.nodes.get(id))
@@ -77,7 +77,7 @@ export function pathToWalkInstructions(
   const steps: RouteStep[] = [];
   let segmentStart = 0;
   let prevBearing = bearing(nodes[0]!, nodes[1]!);
-  const edgeAt = (i: number) => edgeMap.get(path.edgeIds[i]!);
+  const edgeAt = (i: number) => edges[i];
   const pathLabel = (i: number): string => {
     const edge = edgeAt(i);
     const name = streetName(edge);
@@ -119,7 +119,7 @@ export function pathToWalkInstructions(
     let distance = 0;
     let duration = 0;
     for (let i = segmentStart; i < endIdx; i++) {
-      const edge = edgeMap.get(path.edgeIds[i]!);
+      const edge = edges[i];
       distance += edge?.distanceMeters ?? 0;
       duration += edge?.baseTravelTimeSeconds ?? 0;
     }

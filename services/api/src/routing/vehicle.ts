@@ -1,6 +1,6 @@
 import type { GeoPoint, RouteOption, RouteStep } from "@cavmaps/types";
 import {
-  aStar, buildModeGraph, haversineMeters, NodeSpatialIndex,
+  aStar, pathsToGoals, buildModeGraph, haversineMeters, NodeSpatialIndex,
   pathToWalkInstructions,
   type GraphNode, type LineFeature, type PathResult, type RoutingGraph, type PathConstraints,
 } from "@cavmaps/routing-core";
@@ -55,12 +55,11 @@ export function createVehicleRouter(store: DataStore, walkGraph: RoutingGraph, w
   for (const edges of bike.outgoing.values()) for (const edge of edges) {
     if (!edge.hasStairs) parents.set(root(edge.from), root(edge.to));
   }
+  const bikeIndex = NodeSpatialIndex.fromGraph(bike, 100);
   function bikeCandidates(point: GeoPoint) {
     const components = new Map<string, { node: GraphNode; distance: number }>();
-    for (const node of bike.nodes.values()) {
+    for (const {node, distance} of bikeIndex.within(...point.coordinates, 150)) {
       if (!parents.has(node.id)) continue;
-      const distance = haversineMeters(...point.coordinates, node.lon, node.lat);
-      if (distance > 150) continue;
       const component = root(node.id);
       if (distance < (components.get(component)?.distance ?? Infinity)) components.set(component, { node, distance });
     }
@@ -69,82 +68,108 @@ export function createVehicleRouter(store: DataStore, walkGraph: RoutingGraph, w
   const drive = buildModeGraph(store.roads.features as LineFeature[], "drive").graph;
   const driveIndex = NodeSpatialIndex.fromGraph(drive);
 
-  function accessCandidates(point: GeoPoint, outbound: boolean, objective: "fastest" | "shortest", isBlocked?: PathConstraints["isBlocked"]) {
+  function accessPoints(point: GeoPoint) {
     const walkingNode = walkIndex.nearest(...point.coordinates, 150);
     if (!walkingNode) return [];
-    const nodes = [...drive.nodes.values()].filter(n => walkGraph.nodes.has(n.id))
-      .map(n => ({ n, distance: haversineMeters(...point.coordinates, n.lon, n.lat) }))
-      .filter(n => n.distance <= 500).sort((a, b) => a.distance - b.distance).slice(0, 8);
-    return nodes.flatMap(({ n }) => {
+    return driveIndex.within(...point.coordinates, 500)
+      .filter(({node}) => walkGraph.nodes.has(node.id))
+      .sort((a, b) => a.distance - b.distance).slice(0, 8)
+      .map(({node}) => ({n: node, walkingNode}));
+  }
+
+  function accessCandidates(points: ReturnType<typeof accessPoints>, outbound: boolean, objective: "fastest" | "shortest", isBlocked?: PathConstraints["isBlocked"]) {
+    return points.flatMap(({n, walkingNode}) => {
       const path = aStar(walkGraph, outbound ? walkingNode.id : n.id, outbound ? n.id : walkingNode.id, { mode: "walk", objective, isBlocked, applyConstruction:true });
       return path && path.distanceMeters <= 750 ? [{ n, walkingNode, path }] : [];
     }).sort((a, b) => (objective === "shortest" ? a.path.distanceMeters - b.path.distanceMeters : a.path.durationSeconds - b.path.durationSeconds)).slice(0, 3);
   }
 
-  const calculate = (origin: GeoPoint, destination: GeoPoint, mode: "bike" | "drive", objective: "fastest" | "shortest", penalizedSegments?: Set<string>, isBlocked?: PathConstraints["isBlocked"]): RouteOption[] | { status: number; error: string } => {
-    let steps: RouteStep[] = [];
-    let start: GraphNode | null;
-    let goal: GraphNode | null;
-    if (mode === "bike") {
-      const starts = bikeCandidates(origin), goals = bikeCandidates(destination);
-      const pairs = [...starts].flatMap(([component, a]) => {
-        const b = goals.get(component);
-        return b ? [{ a, b }] : [];
-      }).sort((x,y) => x.a.distance + x.b.distance - y.a.distance - y.b.distance);
-      let selected: { a: GraphNode; b: GraphNode; path: PathResult } | undefined;
-      for (const { a, b } of pairs) {
-        const path = aStar(bike, a.node.id, b.node.id, { mode: "bike", objective, penalizedSegments, isBlocked, avoidStairs: true, applyConstruction: true });
-        if (path) { selected = { a: a.node, b: b.node, path }; break; }
-      }
-      if (!selected) return { status: 404, error: "No connected stair-free bike route found near these buildings." };
-      start = selected.a; goal = selected.b;
-      steps = stepsForPath(bike, selected.path, true);
-    } else {
-      const starts = accessCandidates(origin, true, objective, isBlocked);
-      const goals = accessCandidates(destination, false, objective, isBlocked);
-      let best: { steps: RouteStep[]; start: GraphNode; goal: GraphNode; duration: number } | undefined;
-      for (const a of starts) for (const b of goals) {
-        const path = aStar(drive, a.n.id, b.n.id, { mode: "drive", objective, penalizedSegments, isBlocked, applyConstruction: true });
-        if (!path || !path.edgeIds.length) continue;
-        const duration = objective === "shortest"
-          ? a.path.distanceMeters + path.distanceMeters + b.path.distanceMeters
-          : a.path.durationSeconds + path.durationSeconds + b.path.durationSeconds;
-        if (!best || duration < best.duration) best = {
-          duration, start: a.walkingNode, goal: b.walkingNode,
-          steps: [...stepsForPath(walkGraph, a.path), ...stepsForPath(drive, path), ...stepsForPath(walkGraph, b.path)],
-        };
-      }
-      // Points directly on roads may not have pedestrian access (e.g. foot=no).
-      if (!best) {
-        start = driveIndex.nearest(...origin.coordinates, 30);
-        goal = driveIndex.nearest(...destination.coordinates, 30);
-        const path = start && goal && aStar(drive, start.id, goal.id, { mode: "drive", objective, penalizedSegments, isBlocked, applyConstruction:true });
-        if (!path || !start || !goal) return { status: 404, error: "No connected driving route with nearby walking access. Try a road or parking entrance." };
-        steps = stepsForPath(drive, path);
-      } else { start = best.start; goal = best.goal; steps = best.steps; }
-    }
-    steps = [
-      ...connector(origin.coordinates, [start.lon, start.lat], "Walk outside to the mapped path (approximate access; indoor directions unavailable)"),
-      ...steps,
-      ...connector([goal.lon, goal.lat], destination.coordinates, "Walk from the mapped path to your destination (approximate access; use a public entrance)"),
-    ];
-    const coordinates = [origin.coordinates, ...steps.flatMap(s => s.geometry.coordinates), destination.coordinates]
-      .filter((c, i, all) => i === 0 || c[0] !== all[i - 1]![0] || c[1] !== all[i - 1]![1]);
-    steps.push({ instruction: "Arrive at your destination", mode: "walk", maneuver: "arrive", distanceMeters: 0, durationSeconds: 0,
-      geometry: { type: "LineString", coordinates: [destination.coordinates] } });
-    return [{ id: `${mode}-recommended`, label: mode === "bike" ? (steps.some(s => s.mode === "bike") ? "Bike + walking access" : "Walk your bike") : "Drive + walking access (estimated)",
-      mode, steps, geometry: { type: "LineString", coordinates },
-      distanceMeters: steps.reduce((sum, s) => sum + s.distanceMeters, 0),
-      durationSeconds: steps.reduce((sum, s) => sum + s.durationSeconds, 0) }];
-  };
+  function bikePairs(origin: GeoPoint, destination: GeoPoint) {
+    const starts = bikeCandidates(origin), goals = bikeCandidates(destination);
+    return [...starts].flatMap(([component, a]) => {
+      const b = goals.get(component);
+      return b ? [{ a, b }] : [];
+    }).sort((x,y) => x.a.distance + x.b.distance - y.a.distance - y.b.distance);
+  }
+
+  // Only road edges receive alternative penalties. Walking access is invariant
+  // per objective, but must be recomputed on every new request for closures.
   return (origin: GeoPoint, destination: GeoPoint, mode: "bike" | "drive", isBlocked?: PathConstraints["isBlocked"]) => {
-    const fastest=calculate(origin,destination,mode,"fastest",undefined,isBlocked);
+    const pairs = mode === "bike" ? bikePairs(origin, destination) : [];
+    const from = mode === "drive" ? accessPoints(origin) : [];
+    const to = mode === "drive" ? accessPoints(destination) : [];
+    const access = (objective: "fastest" | "shortest") => ({
+      starts: accessCandidates(from, true, objective, isBlocked),
+      goals: accessCandidates(to, false, objective, isBlocked),
+    });
+    const fastestAccess = access("fastest");
+    const calculate = (objective: "fastest" | "shortest", penalizedSegments?: Set<string>): RouteOption[] | { status: number; error: string } => {
+      let steps: RouteStep[] = [];
+      let start: GraphNode | null;
+      let goal: GraphNode | null;
+      if (mode === "bike") {
+        let selected: { a: GraphNode; b: GraphNode; path: PathResult } | undefined;
+        for (const { a, b } of pairs) {
+          const path = aStar(bike, a.node.id, b.node.id, { mode: "bike", objective, penalizedSegments, isBlocked, avoidStairs: true, applyConstruction: true });
+          if (path) { selected = { a: a.node, b: b.node, path }; break; }
+        }
+        if (!selected) return { status: 404, error: "No connected stair-free bike route found near these buildings." };
+        start = selected.a; goal = selected.b;
+        steps = stepsForPath(bike, selected.path, true);
+      } else {
+        const {starts, goals} = objective === "fastest" ? fastestAccess : access("shortest");
+        let best: { before: PathResult; road: PathResult; after: PathResult; start: GraphNode; goal: GraphNode; duration: number } | undefined;
+        const goalIds = goals.map(b => b.n.id);
+        for (const a of starts) {
+          const paths = pathsToGoals(drive, a.n.id, goalIds, {
+            mode: "drive", objective, penalizedSegments, isBlocked, applyConstruction: true,
+          });
+          for (const b of goals) {
+            const path = paths.get(b.n.id);
+            if (!path || !path.edgeIds.length) continue;
+            const duration = objective === "shortest"
+              ? a.path.distanceMeters + path.distanceMeters + b.path.distanceMeters
+              : a.path.durationSeconds + path.durationSeconds + b.path.durationSeconds;
+            if (!best || duration < best.duration) best = {
+              duration, start: a.walkingNode, goal: b.walkingNode,
+              before: a.path, road: path, after: b.path,
+            };
+          }
+        }
+        // Points directly on roads may not have pedestrian access (e.g. foot=no).
+        if (!best) {
+          start = driveIndex.nearest(...origin.coordinates, 30);
+          goal = driveIndex.nearest(...destination.coordinates, 30);
+          const path = start && goal && aStar(drive, start.id, goal.id, { mode: "drive", objective, penalizedSegments, isBlocked, applyConstruction:true });
+          if (!path || !start || !goal) return { status: 404, error: "No connected driving route with nearby walking access. Try a road or parking entrance." };
+          steps = stepsForPath(drive, path);
+        } else {
+          start = best.start;
+          goal = best.goal;
+          steps = [...stepsForPath(walkGraph, best.before), ...stepsForPath(drive, best.road), ...stepsForPath(walkGraph, best.after)];
+        }
+      }
+      steps = [
+        ...connector(origin.coordinates, [start.lon, start.lat], "Walk outside to the mapped path (approximate access; indoor directions unavailable)"),
+        ...steps,
+        ...connector([goal.lon, goal.lat], destination.coordinates, "Walk from the mapped path to your destination (approximate access; use a public entrance)"),
+      ];
+      const coordinates = [origin.coordinates, ...steps.flatMap(s => s.geometry.coordinates), destination.coordinates]
+        .filter((c, i, all) => i === 0 || c[0] !== all[i - 1]![0] || c[1] !== all[i - 1]![1]);
+      steps.push({ instruction: "Arrive at your destination", mode: "walk", maneuver: "arrive", distanceMeters: 0, durationSeconds: 0,
+        geometry: { type: "LineString", coordinates: [destination.coordinates] } });
+      return [{ id: `${mode}-recommended`, label: mode === "bike" ? (steps.some(s => s.mode === "bike") ? "Bike + walking access" : "Walk your bike") : "Drive + walking access (estimated)",
+        mode, steps, geometry: { type: "LineString", coordinates },
+        distanceMeters: steps.reduce((sum, s) => sum + s.distanceMeters, 0),
+        durationSeconds: steps.reduce((sum, s) => sum + s.durationSeconds, 0) }];
+    };
+    const fastest=calculate("fastest");
     if(!Array.isArray(fastest))return fastest;
-    const shortest=calculate(origin,destination,mode,"shortest",undefined,isBlocked);
+    const shortest=calculate("shortest");
     const candidates=[...fastest,...(Array.isArray(shortest)?shortest:[])];
     const penalties=penalizeRoute(fastest[0]!);
     for(let i=0;i<2;i++) {
-      const alternative=calculate(origin,destination,mode,"fastest",penalties,isBlocked);
+      const alternative=calculate("fastest",penalties);
       if(!Array.isArray(alternative))break;
       candidates.push(...alternative);
       for(const segment of penalizeRoute(alternative[0]!))penalties.add(segment);

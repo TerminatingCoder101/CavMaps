@@ -7,13 +7,18 @@ export const campusQueries = {
   busStops: `SELECT s.id, jsonb_build_object('type','Feature','id',s.id,'geometry',ST_AsGeoJSON(s.position)::jsonb,'properties',jsonb_build_object('id',s.id,'name',s.name,'gtfsStopId',s.gtfs_stop_id,'wheelchairBoarding',s.wheelchair_boarding,'routeIds',COALESCE((SELECT jsonb_agg(route_id) FROM public.bus_route_stops WHERE stop_id=s.id),'[]'))) AS feature FROM public.bus_stops s ORDER BY s.id`,
   busShapes: `SELECT id, jsonb_build_object('type','Feature','id',id,'geometry',ST_AsGeoJSON(geometry)::jsonb,'properties',public_properties || jsonb_build_object('routeId',route_id)) AS feature FROM public.bus_shapes ORDER BY id`,
 };
-for (const [layer, column] of [['paths','modes_walk'],['bike','modes_bike'],['roads','modes_drive']]) {
-  campusQueries[layer] = `SELECT id, jsonb_build_object('type','Feature','id',id,'geometry',ST_AsGeoJSON(geometry)::jsonb,'properties',routing_tags) AS feature FROM public.network_edges WHERE ${column} ORDER BY id`;
-}
+// Fetch shared ways once. Preserve the same id order within each mode.
+const networkQuery = `SELECT modes_walk, modes_bike, modes_drive,
+  jsonb_build_object('type','Feature','id',id,'geometry',ST_AsGeoJSON(geometry)::jsonb,'properties',routing_tags) AS feature
+  FROM public.network_edges WHERE modes_walk OR modes_bike OR modes_drive ORDER BY id`;
 export async function readCampus(client) {
   const data = {};
   for (const [name, sql] of Object.entries(campusQueries)) {
     data[name] = { type: 'FeatureCollection', features: (await client.query(sql)).rows.map(r => r.feature) };
+  }
+  const network = (await client.query(networkQuery)).rows;
+  for (const [layer, column] of [['paths','modes_walk'],['bike','modes_bike'],['roads','modes_drive']]) {
+    data[layer] = { type: 'FeatureCollection', features: network.filter(row => row[column]).map(row => row.feature) };
   }
   data.busRoutes = (await client.query(`SELECT id, gtfs_route_id AS "gtfsRouteId", short_name AS "shortName", long_name AS "longName", color, text_color AS "textColor", route_type AS type, active FROM public.bus_routes WHERE active ORDER BY id`)).rows;
   data.searchIndex = (await client.query(`SELECT id,kind,title,subtitle,building_id AS "buildingId",room_number AS "roomNumber",route_id AS "routeId",ST_AsGeoJSON(position)::jsonb AS position,1 AS score FROM public.search_documents ORDER BY id`)).rows;

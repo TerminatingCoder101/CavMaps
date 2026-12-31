@@ -1,7 +1,7 @@
 import { buildApp } from './app.js';
 import { loadDataStore } from './data/store.js';
 import { connectCampusDatabase } from './data/database.js';
-import { createRoutingEngine } from './routing/engine.js';
+import { refreshRoutingEngine } from './routing/engine.js';
 import { ClosureStore } from './data/closures.js';
 import { createPool } from '@cavmaps/database/connection';
 import { registerReminders } from './transit/reminders.js';
@@ -22,9 +22,13 @@ async function main() {
     let refreshing=false;
     const refresh=setInterval(()=>{
       if(refreshing)return;refreshing=true;
-      void database.reload().then(next=>{
+      void database.reload().then(async next=>{
         if(!next.paths.features.length || !next.buildings.features.length)return;
-        const engine=createRoutingEngine(next);
+        const engine=await refreshRoutingEngine(app.routingEngine,app.store,next);
+        if (engine === app.routingEngine) {
+          // Share the immutable layers retained by the existing engine.
+          next.paths=app.store.paths;next.roads=app.store.roads;next.bike=app.store.bike;
+        }
         app.store=next;app.routingEngine=engine;
       }).catch(()=>app.log.warn({event:'campus_refresh_failed'},'Keeping the last campus snapshot')).finally(()=>{refreshing=false;});
     },300000);

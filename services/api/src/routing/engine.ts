@@ -16,6 +16,8 @@ import {
 import { penalizeRoute, rankRoutes } from "./alternatives.js";
 import { createVehicleRouter } from "./vehicle.js";
 import type { DataStore } from "../data/store.js";
+import { isDeepStrictEqual } from "node:util";
+import { setImmediate } from "node:timers/promises";
 
 export interface RoutingEngine {
   walkGraph: RoutingGraph;
@@ -44,6 +46,21 @@ export function resolvePoint(
     return hit?.position ?? null;
   }
   return null;
+}
+
+// The search index is also an engine input when resolving location IDs.
+// Compare immutable snapshots in batches so other requests can run between them.
+export async function refreshRoutingEngine(engine: RoutingEngine, previous: DataStore, next: DataStore) {
+  for (const key of ['paths', 'roads', 'bike', 'searchIndex'] as const) {
+    const a = key === 'searchIndex' ? previous.searchIndex : previous[key].features;
+    const b = key === 'searchIndex' ? next.searchIndex : next[key].features;
+    if (a.length !== b.length) return createRoutingEngine(next);
+    for (let i = 0; i < a.length; i++) {
+      if (!isDeepStrictEqual(a[i], b[i])) return createRoutingEngine(next);
+      if (i % 512 === 511) await setImmediate();
+    }
+  }
+  return engine;
 }
 
 export function createRoutingEngine(store: DataStore): RoutingEngine {
@@ -101,7 +118,12 @@ export function createRoutingEngine(store: DataStore): RoutingEngine {
         applyTraffic: false,
       };
 
-      const path = aStar(graph, start.id, goal.id, constraints);
+      // The campus walk builder creates bidirectional edges. An isolated stair
+      // landing cannot be reached without stairs, even with no closures.
+      const stairsOnly = (id: string) => graph.outgoing.get(id)?.every(edge => edge.hasStairs);
+      const needsStairs = start.id !== goal.id && (stairsOnly(start.id) || stairsOnly(goal.id));
+      const path = needsStairs && (constraints.avoidStairs || constraints.wheelchair)
+        ? null : aStar(graph, start.id, goal.id, constraints);
       if (!path) {
         return {
           status: 404,
@@ -110,6 +132,7 @@ export function createRoutingEngine(store: DataStore): RoutingEngine {
       }
 
       const { steps, geometry } = pathToWalkInstructions(graph, path, "walk");
+      const edges = path.edgeIds.map((id, i) => graph.outgoing.get(path.nodeIds[i]!)!.find(e => e.id === id)!);
       const options: RouteOption[] = [
         {
           id: "walk-fastest",
@@ -120,28 +143,14 @@ export function createRoutingEngine(store: DataStore): RoutingEngine {
           geometry,
           steps,
           accessibility: {
-            stairs: path.edgeIds.some((id) => {
-              for (const edges of graph.outgoing.values()) {
-                const e = edges.find((x) => x.id === id);
-                if (e?.hasStairs) return true;
-              }
-              return false;
-            }),
+            stairs: edges.some(e => e.hasStairs),
             elevators: false,
-            wheelchairFriendly: !(req.accessibility?.wheelchair
-              ? false
-              : path.edgeIds.some((id) => {
-                  for (const edges of graph.outgoing.values()) {
-                    const e = edges.find((x) => x.id === id);
-                    if (e && (!e.accessible || e.hasStairs)) return true;
-                  }
-                  return false;
-                })),
+            wheelchairFriendly: edges.every(e => e.accessible && !e.hasStairs),
           },
         },
       ];
 
-      if (req.alternatives || req.accessibility?.avoidStairs === undefined) {
+      if (!needsStairs && !constraints.wheelchair && (req.alternatives || req.accessibility?.avoidStairs === undefined)) {
         const accessiblePath = aStar(graph, start.id, goal.id, {
           ...constraints,
           avoidStairs: true,

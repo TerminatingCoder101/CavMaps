@@ -22,6 +22,7 @@ export function closureGuard(closures:CampusClosure[]) {
     const outer=rings[0]!;
     return {rings,modes:c.affectedModes,minX:Math.min(...outer.map(p=>p[0]!)),maxX:Math.max(...outer.map(p=>p[0]!)),minY:Math.min(...outer.map(p=>p[1]!)),maxY:Math.max(...outer.map(p=>p[1]!))};
   }));
+  if (!areas.length) return () => false;
   const cache=new Map<string,boolean>();
   return (a:Point,b:Point,mode:TravelMode):boolean=>{
     const key=`${mode}:${a[0]},${a[1]}>${b[0]},${b[1]}`;
