@@ -16,6 +16,7 @@
     "build": "npm run build -w @cavmaps/types && npm run build -w @cavmaps/routing-core && npm run build -w @cavmaps/api && npm run build -w @cavmaps/web",
     "typecheck:mobile": "npm run typecheck --prefix apps/mobile --",
     "ingest": "npm run ingest -w @cavmaps/data-ingestion",
+    "ingest:landmarks": "node --import tsx services/data-ingestion/src/cli.ts landmarks",
     "ingest:osm": "npm run ingest:osm -w @cavmaps/data-ingestion",
     "ingest:gtfs": "npm run ingest:gtfs -w @cavmaps/data-ingestion --",
     "typecheck": "npm run typecheck --workspaces --if-present",

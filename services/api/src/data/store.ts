@@ -64,6 +64,9 @@ export function loadDataStore(): DataStore {
 
 /** Retired GTFS IDs must not leak back into search from older database imports. */
 export function applyTransitSnapshot(store: DataStore): DataStore {
+  // Old upsert-only imports retain the synthetic room documents.
+  store.searchIndex = store.searchIndex.filter(s =>
+    !(s.kind === 'room' && s.subtitle === 'Room (placeholder until UVA indoor data)'));
   // Both file and PostGIS snapshots can predate the OSM importer fix.
   // Main-door flags lost their evidence. Expose unknown, not a positive or a denial.
   for (const feature of store.entrances.features) {

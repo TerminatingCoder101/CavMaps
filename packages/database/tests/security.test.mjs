@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { postgis } from '@electric-sql/pglite-postgis';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
-import { importCampus } from '../src/import-campus.mjs';
+import { importCampus, importLandmarks } from '../src/import-campus.mjs';
 import { readCampus, readerRoleQuery } from '../src/campus.mjs';
 
 test('real PostgreSQL/PostGIS migrations enforce roles, RLS, validation and audit isolation', async () => {
@@ -59,6 +59,13 @@ test('actual campus import round-trips through PostGIS without losing access res
     const files={buildings:'buildings.geojson',entrances:'entrances.geojson',paths:'paths.geojson',bike:'bike.geojson',roads:'roads.geojson',parking:'parking.geojson',pois:'pois.geojson',busRoutes:'bus_routes.json',busStops:'bus_stops.geojson',busShapes:'bus_shapes.geojson',searchIndex:'search_index.json'};
     const data=Object.fromEntries(Object.entries(files).map(([key,file])=>[key,JSON.parse(readFileSync(new URL('../../../data/processed/'+file,import.meta.url),'utf8'))]));
     data.transit=JSON.parse(readFileSync(new URL('../../../data/processed/transit.json',import.meta.url),'utf8'));
+    await db.exec('SET ROLE cavmaps_editor');
+    const room={id:'verified',kind:'room',title:'Test',position:data.searchIndex[0].position};
+    await importCampus(db,{searchIndex:[room,{...room,id:'legacy',subtitle:'Room (placeholder until UVA indoor data)'}]});
+    await importLandmarks(db,data);
+    assert.deepEqual((await db.query("SELECT id FROM search_documents WHERE kind='room'")).rows,[{id:'verified'}]);
+    assert.equal((await db.query("SELECT id FROM poi WHERE name='Scott Stadium'")).rows.length,1);
+    await db.exec("DELETE FROM search_documents WHERE id='verified'; RESET ROLE");
     await importCampus(db,data);
     await db.exec('SET ROLE cavmaps_reader');
     const restored=await readCampus(db);

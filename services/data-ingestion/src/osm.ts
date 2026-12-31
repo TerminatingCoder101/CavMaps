@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import { DATA, PROCESSED, writeJson, readJson } from "./paths.js";
 import { UVA_CAMPUS_BOUNDS } from "@cavmaps/types";
 
@@ -82,7 +82,7 @@ export async function ingestOsm(): Promise<void> {
   const bike = filterHighwayFeatures(networkOsm.elements, nodeIndex, "bike");
   const parking = parkingFeatures(networkOsm.elements, nodeIndex);
   const entrances = entranceFeatures(networkOsm.elements);
-  const pois = poiFeatures(networkOsm.elements);
+  const pois = await withLandmarks(poiFeatures(networkOsm.elements), buildings);
 
   writeJson(resolve(PROCESSED, "buildings.geojson"), {
     type: "FeatureCollection",
@@ -489,4 +489,63 @@ function poiFeatures(elements: OsmElement[]) {
     });
   }
   return features;
+}
+
+// Reviewed campus features. OSM node positions and way/relation bounding-box
+// centers are search pins only, never building footprints or entrances.
+const campusIds = new Set([
+  "node-11896888529", "node-2105949495", "node-585530878",
+  "way-242316963", "way-339379987", "way-737101352", "way-264232089",
+  "way-240399780", "way-240430245", "way-539335393", "way-975849541",
+  "way-44528271", "way-1305419428", "way-1341880115",
+  "relation-4866579", "relation-330904", "relation-4167951", "relation-4218706",
+  "relation-14011230", "relation-15550258", "relation-17833317",
+]);
+type NamedFeature = { properties: { name: string } };
+type Poi = ReturnType<typeof poiFeatures>[number];
+
+export function landmarkFeatures(elements: OsmElement[], existing: NamedFeature[]) {
+  const names = new Set(existing.map(f => f.properties.name.trim().toLowerCase()));
+  const result: Poi[] = [];
+  const { west, east, south, north } = UVA_CAMPUS_BOUNDS;
+  for (const el of elements) {
+    const key = `${el.type}-${el.id}`;
+    const name = el.tags?.name?.trim();
+    const p = el.type === "node" ? el : el.center;
+    if (!campusIds.has(key) || !name || !p || names.has(name.toLowerCase())) continue;
+    if (!(p.lon >= west && p.lon <= east && p.lat >= south && p.lat <= north)) continue;
+    names.add(name.toLowerCase());
+    const id = `landmark-${key}`;
+    result.push({ type: "Feature", id, geometry: { type: "Point", coordinates: [p.lon, p.lat] },
+      properties: { id, name, kind: "landmark", source: "osm" } });
+  }
+  return result;
+}
+
+async function withLandmarks(pois: Poi[], buildings: NamedFeature[], refresh = false) {
+  const cache = resolve(DATA, "osm/landmarks.json");
+  const file = refresh || !existsSync(cache) ? cache + ".tmp" : cache;
+  if (file !== cache) {
+    await fetchOverpass(`[out:json][timeout:60];(nwr["name"]["leisure"~"^(stadium|sports_centre|park|garden)$"](${BBOX});
+      nwr["name"]["amenity"~"^(theatre|arts_centre|library|stadium)$"](${BBOX});
+      nwr["name"]["historic"~"^(memorial|monument)$"](${BBOX});
+      nwr["name"]["tourism"~"^(museum|attraction)$"](${BBOX});
+      rel["name"]["type"="multipolygon"]["building"~"^(university|stadium)$"](${BBOX});
+      nwr["name"~"^(The Lawn|The Corner|The Dell|Scott Stadium|Madison Bowl|The Rotunda|Beta Bridge)$",i](${BBOX}););out center;`, file);
+  }
+  const snapshot = readJson<OsmResponse & { remark?: string }>(file);
+  const landmarks = landmarkFeatures(snapshot.elements, [...buildings, ...pois]);
+  if (snapshot.remark || !landmarks.some(f => f.id === "landmark-way-242316963" && f.properties.name === "Scott Stadium")) {
+    throw new Error("Incomplete OSM landmark snapshot. Retry with --refresh.");
+  }
+  if (file !== cache) renameSync(file, cache);
+  return [...pois, ...landmarks];
+}
+
+export async function refreshLandmarks(refresh: boolean) {
+  const file = resolve(PROCESSED, "pois.geojson");
+  const pois = readJson<{ features: Poi[] }>(file);
+  const buildings = readJson<{ features: NamedFeature[] }>(resolve(PROCESSED, "buildings.geojson"));
+  pois.features = await withLandmarks(pois.features.filter(p => !p.properties.id.startsWith("landmark-")), buildings.features, refresh);
+  writeJson(file, pois);
 }

@@ -19,7 +19,7 @@ function scoreMatch(query: string, doc: SearchResult): number {
   const room = doc.roomNumber ? normalize(doc.roomNumber) : "";
   const hay = `${title} ${subtitle} ${room}`;
 
-  if (title === q) return 100;
+  if (title === q) return doc.kind === "landmark" ? 110 : 100;
   if (title.startsWith(q)) return 90;
   if (hay.includes(q)) return 80;
 

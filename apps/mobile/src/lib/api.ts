@@ -1,3 +1,4 @@
+import { transitMessage } from "./transit-errors";
 /** API base URL for Expo (iOS simulator → localhost; Android emulator → 10.0.2.2). */
 import { Platform } from "react-native";
 import Constants from "expo-constants";
@@ -70,6 +71,9 @@ export async function apiPost<T>(path:string,body:unknown,signal?:AbortSignal):P
         'No connected stair-free path could be confirmed. Choose a building or a mapped walkway as your starting point.');
     }
     if (path === '/v1/route' && body && typeof body === 'object' && 'mode' in body && body.mode === 'transit') {
+      const failure = await res.json().catch(() => null);
+      const message = transitMessage(failure?.code);
+      if (message) throw new Error(message);
       if (res.status === 404) throw new Error('No UTS trip was found in the next two hours with nearby stops and at most one transfer. Try walking or check the UTS route map.');
       if (res.status === 503) throw new Error('UTS schedule or campus closure information is unavailable. Try again shortly.');
     }

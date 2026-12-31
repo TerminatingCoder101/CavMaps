@@ -66,38 +66,6 @@ export function buildSearchIndex(): void {
     });
   }
 
-  // Placeholder room index for a few well-known buildings (replace with UVA GES space data).
-  const roomPlaceholders: Array<{
-    buildingName: string;
-    rooms: string[];
-  }> = [
-    { buildingName: "Rice Hall", rooms: ["001", "120", "130", "340", "504"] },
-    { buildingName: "Olsson Hall", rooms: ["001", "009", "120", "228"] },
-    { buildingName: "New Cabell Hall", rooms: ["132", "168", "209", "323"] },
-    { buildingName: "Clark Hall", rooms: ["101", "204", "305"] },
-  ];
-
-  for (const placeholder of roomPlaceholders) {
-    const building = results.find(
-      (r) =>
-        r.kind === "building" &&
-        r.title.toLowerCase() === placeholder.buildingName.toLowerCase(),
-    );
-    if (!building) continue;
-    for (const number of placeholder.rooms) {
-      results.push({
-        id: `${building.id}-room-${number}`,
-        kind: "room",
-        title: `${building.title} — Room ${number}`,
-        subtitle: "Room (placeholder until UVA indoor data)",
-        score: 1,
-        position: building.position,
-        buildingId: building.buildingId,
-        roomNumber: number,
-      });
-    }
-  }
-
   const stops = loadFc("bus_stops.geojson");
   for (const f of stops.features) {
     const pos = pointFromFeature(f);

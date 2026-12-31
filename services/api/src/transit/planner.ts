@@ -1,7 +1,7 @@
 import type { GeoPoint, RouteOption, RouteStep, TransitFeed, TransitStop, TransitTrip, RouteRequest } from '@cavmaps/types';
 import { haversineMeters, type PathConstraints } from '@cavmaps/routing-core';
 import type { RoutingEngine } from '../routing/engine.js';
-import { nextBoarding, serviceDays } from './timetable.js';
+import { nextBoarding, serviceDays, planningWindow, usableSchedule } from './timetable.js';
 
 const distance = (a: number[], b: number[]) => haversineMeters(a[0]!, a[1]!, b[0]!, b[1]!);
 type Label = { time: number; steps: RouteStep[]; used: string[]; estimated: boolean };
@@ -26,8 +26,8 @@ export function rideGeometry(feed: TransitFeed, trip: TransitTrip, from: Transit
 
 export function planTransit(feed: TransitFeed, engine: RoutingEngine, origin: GeoPoint, destination: GeoPoint,
   accessibility: RouteRequest['accessibility'], blocked: PathConstraints['isBlocked'], now = Date.now(), inactiveRoutes = new Set<string>()): RouteOption[] {
-  if (now - Date.parse(feed.fetchedAt) > 30 * 86400000 || Date.parse(feed.fetchedAt) > now + 60000) return [];
-  const horizon = now + 2 * 3600000;
+  if (!usableSchedule(feed, now)) return [];
+  const horizon = now + planningWindow;
   const trips = feed.trips.filter(t => !inactiveRoutes.has(t.routeId) && (!accessibility?.wheelchair || t.wheelchairAccessible === 1));
   const routes = new Map(feed.routes.map(r => [r.id, r]));
   const stops = new Map(feed.stops.map(s => [s.id, s]));

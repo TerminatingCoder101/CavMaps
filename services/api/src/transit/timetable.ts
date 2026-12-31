@@ -48,3 +48,41 @@ export function nextBoarding(feed: TransitFeed, trip: TransitTrip, stopIndex: nu
   }
   return best;
 }
+
+export const planningWindow = 2 * 3600000;
+
+export function usableSchedule(feed: TransitFeed, now: number) {
+  const age = now - Date.parse(feed.fetchedAt);
+  return age >= -60000 && age <= 30 * 86400000 && feed.routes.length > 0 &&
+    feed.stops.length > 0 && feed.trips.some(t => t.stops.length > 1) &&
+    (feed.services.length > 0 || feed.exceptions.some(e => e.added));
+}
+
+// Only make network-wide claims. Missing walking links, disabled routes or
+// accessibility constraints do not establish that service has ended.
+export function scheduleGap(feed: TransitFeed, now: number) {
+  const days = serviceDays(feed, now);
+  const today = days[1]!;
+  let first = Infinity, last = -Infinity;
+  for (const trip of feed.trips) {
+    const active = serviceActive(feed, trip.serviceId, today.date);
+    for (let i = 0; i < trip.stops.length - 1; i++) {
+      const stop = trip.stops[i]!;
+      if (!stop.pickup) continue;
+      const next = nextBoarding(feed, trip, i, now, days);
+      if (next && next.time <= now + planningWindow) return null;
+      if (!active) continue;
+      if (!trip.frequencies.length) {
+        const time = today.start + stop.departure * 1000;
+        first = Math.min(first, time);
+        last = Math.max(last, time);
+      }
+      for (const f of trip.frequencies) {
+        const base = today.start + (stop.departure - trip.stops[0]!.departure) * 1000;
+        first = Math.min(first, base + f.start * 1000);
+        last = Math.max(last, base + f.end * 1000 - 1);
+      }
+    }
+  }
+  return first <= last && (now < first || now > last) ? 'UTS_OUTSIDE_HOURS' : 'UTS_NO_DEPARTURES';
+}

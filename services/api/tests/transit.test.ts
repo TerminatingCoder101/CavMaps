@@ -143,3 +143,35 @@ test('transit API keeps live responses out of HTTP caches and validates stop IDs
     assert.equal((await app.inject('/v1/transit/stops/%3Cscript%3E/arrivals')).statusCode,400);
   } finally {await app.close();}
 });
+
+test('transit diagnostics require schedule, live or closure evidence',async t=>{
+  t.mock.method(Date,'now',()=>now);
+  const fc={type:'FeatureCollection' as const,features:[]};
+  const store:DataStore={processedDir:'',buildings:fc,roads:fc,paths:fc,bike:fc,parking:fc,entrances:fc,pois:fc,busStops:fc,busShapes:fc,busRoutes:[],searchIndex:[],manifest:null};
+  const app=await buildApp(store,undefined,{transitRequest:async()=>json([])});
+  const trip=async(from=a,to=b)=>app.inject({method:'POST',url:'/v1/route',
+    payload:{origin:point(from),destination:point(to),mode:'transit'}});
+  try {
+    assert.equal((await trip()).json().code,'UTS_SCHEDULE_UNAVAILABLE');
+    store.transit={...fixture(),fetchedAt:new Date(now-31*86400000).toISOString()};
+    assert.equal((await trip()).statusCode,503);
+    store.transit=fixture();
+    store.transit.exceptions=[{serviceId:'weekday',date:'20261002',added:false}];
+    assert.equal((await trip()).json().code,'UTS_NO_DEPARTURES');
+    store.transit=fixture();
+    for(const tr of store.transit.trips) tr.frequencies[0]!.end=11*3600;
+    assert.equal((await trip()).json().code,'UTS_OUTSIDE_HOURS');
+    store.transit=fixture();
+    assert.equal((await trip(b,a)).json().code,'UTS_NO_CONNECTION');
+    assert.equal((await trip()).statusCode,200);
+    t.mock.method(app.uts,'live',async()=>({status:'unavailable',routesCheckedAt:null,routes:[]}));
+    assert.equal((await trip(b,a)).json().code,'UTS_LIVE_UNAVAILABLE');
+    assert.match((await trip()).json().routes[0].transitSummary.warning,/unavailable/);
+    t.mock.method(app.closures,'snapshot',()=>({configured:true,stale:false,closures:[{
+      severity:'closed',affectedModes:['transit'],geometry:{type:'Polygon',coordinates:[
+        [[-78.521,38.029],[-78.519,38.029],[-78.519,38.031],[-78.521,38.031],[-78.521,38.029]]]}
+    }]}));
+    assert.equal((await trip()).json().code,'UTS_CLOSURE');
+    assert.equal((await trip(b,a)).json().code,'UTS_LIVE_UNAVAILABLE');
+  } finally { await app.close(); }
+});

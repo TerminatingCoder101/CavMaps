@@ -1,3 +1,5 @@
+import { transitMessages } from '@cavmaps/types';
+import { scheduleGap, usableSchedule } from '../transit/timetable.js';
 import type { FastifyInstance } from 'fastify';
 import { resolvePoint } from '../routing/engine.js';
 import { trafficRoutes } from '../routing/traffic.js';
@@ -13,8 +15,11 @@ export function registerRoute(app:FastifyInstance,request:typeof fetch=fetch):vo
     if(Date.now()-routeWindow>60000){routeWindow=Date.now();routeRequests=0;}
     if(++routeRequests>60)return reply.header("Retry-After","60").code(429).send({error:"Routing is busy. Please try again shortly."});
     const body=req.body;
+    const transitError = (code: keyof typeof transitMessages, status = 404) =>
+      reply.code(status).send({code, error: transitMessages[code]});
     const restrictions=app.closures?.snapshot() ?? {closures:[],configured:false,stale:true,checkedAt:null};
-    if(restrictions.configured && restrictions.stale)return reply.code(503).send({error:'Current closure information is unavailable. Please try again shortly.'});
+    if(restrictions.configured && restrictions.stale)return body.mode === 'transit'
+      ? transitError('UTS_CLOSURES_UNAVAILABLE', 503) : reply.code(503).send({error:'Current closure information is unavailable. Please try again shortly.'});
     const blocked=closureGuard(restrictions.closures);
     const allowed=(route:RouteOption)=>route.steps.every(step=>step.geometry.coordinates.every((p,i,points)=>i===0 || !blocked(points[i-1]!,p,step.mode==='indoor'?'walk':step.mode))) && route.geometry.coordinates.every((p,i,points)=>i===0 || !blocked(points[i-1]!,p,body.mode));
     const origin=resolvePoint(app.store,body.origin),destination=resolvePoint(app.store,body.destination);
@@ -24,10 +29,27 @@ export function registerRoute(app:FastifyInstance,request:typeof fetch=fetch):vo
     let result;
     if(body.mode==='transit') {
       const feed=app.store.transit;
-      if(!feed || Date.now()-Date.parse(feed.fetchedAt)>30*86400000)return reply.code(503).send({error:'UTS schedule data is unavailable or outdated.'});
-      const live=await app.uts.live(feed);
-      const inactive=new Set(live.routes.filter(r=>!r.running).map(r=>r.routeId));
-      result=planTransit(feed,app.routingEngine,origin,destination,body.accessibility,blocked,Date.now(),inactive);
+      const now = Date.now();
+      if (!feed || !usableSchedule(feed, now)) return transitError('UTS_SCHEDULE_UNAVAILABLE', 503);
+      const gap = scheduleGap(feed, now);
+      if (gap) return transitError(gap);
+      const live = await app.uts.live(feed);
+      const offline = live.status === 'unavailable' && !live.routesCheckedAt;
+      const inactive = new Set(live.routes.filter(r => !r.running).map(r => r.routeId));
+      const plan = (guard?: typeof blocked) =>
+        planTransit(feed, app.routingEngine, origin, destination, body.accessibility, guard, now, inactive);
+      result = plan(blocked);
+      if (!result.some(allowed)) {
+        const closed = restrictions.closures.some(c => c.severity === 'closed' &&
+          (c.affectedModes.includes('transit') || c.affectedModes.includes('walk')));
+        // A diagnostic pass only. Never return the unrestricted itinerary.
+        if (result.length || (closed && plan().length)) return transitError('UTS_CLOSURE');
+        return transitError(offline ? 'UTS_LIVE_UNAVAILABLE' : 'UTS_NO_CONNECTION');
+      }
+      if (offline) for (const route of result) {
+        if (route.transitSummary) route.transitSummary.warning =
+          'Live UTS updates are unavailable. ' + route.transitSummary.warning;
+      }
     }
     if(body.mode==='drive' && process.env.TOMTOM_API_KEY) {
       if(Date.now()-trafficWindow>60000){trafficWindow=Date.now();trafficRequests=0;}

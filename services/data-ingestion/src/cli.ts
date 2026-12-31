@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PROCESSED } from "./paths.js";
-import { ingestOsm } from "./osm.js";
+import { ingestOsm, refreshLandmarks } from "./osm.js";
 import { ingestGtfs } from "./gtfs.js";
 import { buildSearchIndex } from "./search-index.js";
 
@@ -10,6 +10,10 @@ const cmd = process.argv[2] ?? "all";
 mkdirSync(PROCESSED, { recursive: true });
 
 async function main() {
+  if (cmd === "landmarks") {
+    await refreshLandmarks(process.argv.includes("--refresh"));
+    return buildSearchIndex();
+  }
   if (cmd === "osm" || cmd === "all") {
     console.log("Ingesting OSM campus layers…");
     await ingestOsm();

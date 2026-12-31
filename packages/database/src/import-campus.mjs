@@ -29,3 +29,14 @@ export async function importCampus(client, data) {
   await put(`INSERT INTO public.bus_shapes(id,route_id,gtfs_shape_id,geometry,public_properties) SELECT j->>'id',${prop('routeId')},j->>'id',${geometry},jsonb_build_object('shortName',${prop('shortName')},'longName',${prop('longName')},'color',${prop('color')}) ${rows} ON CONFLICT(id) DO UPDATE SET route_id=excluded.route_id,geometry=excluded.geometry,public_properties=excluded.public_properties`,features('busShapes'));
   await put(`INSERT INTO public.search_documents(id,kind,title,subtitle,building_id,room_number,route_id,position,search_text) SELECT j->>'id',j->>'kind',j->>'title',j->>'subtitle',j->>'buildingId',j->>'roomNumber',j->>'routeId',ST_SetSRID(ST_GeomFromGeoJSON((j->'position')::text),4326),concat_ws(' ',j->>'title',j->>'subtitle',j->>'roomNumber') ${rows} ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,subtitle=excluded.subtitle,building_id=excluded.building_id,room_number=excluded.room_number,route_id=excluded.route_id,position=excluded.position,search_text=excluded.search_text`,data.searchIndex ?? []);
 }
+
+// Run inside the caller's import transaction. Never prune unrelated absent rows.
+export async function importLandmarks(client, {pois, searchIndex}) {
+  const features = pois.features.filter(f => f.properties.kind === 'landmark' && f.properties.id.startsWith('landmark-'));
+  const ids = new Set(features.map(f => f.properties.id));
+  const docs = searchIndex.filter(s => s.kind === 'landmark' && ids.has(s.id));
+  if (!docs.some(s => s.id === 'landmark-way-242316963' && s.title === 'Scott Stadium') ||
+      new Set(docs.map(s => s.id)).size !== ids.size) throw new Error('Rebuild landmarks first');
+  await importCampus(client, {pois:{features}, searchIndex:docs});
+  await client.query("DELETE FROM public.search_documents WHERE kind='room' AND subtitle='Room (placeholder until UVA indoor data)'");
+}
