@@ -61,7 +61,7 @@ export default function HomeScreen() {
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  const { buildings, offline, checkedAt, closures, refresh } = useCampusData();
+  const { buildings, offline, checkedAt, closures, refresh, connection, retry, cancel } = useCampusData();
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const search = usePlaceSearch(query, searching, buildings);
@@ -370,6 +370,22 @@ export default function HomeScreen() {
           {searching && <Pressable accessibilityRole="button" style={styles.cancelSearch} onPress={closeSearch}><Text style={styles.linkText}>Cancel</Text></Pressable>}
         </View>}>
         <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={[styles.sheetContent, { paddingBottom: Math.max(22, keyboardOpen ? 16 : insets.bottom + 16) }]}>
+          {connection && connection !== "ready" && connection !== "idle" && (
+            <View style={styles.statusLine}>
+              {connection !== "failed" && <ActivityIndicator color={UI.blue} />}
+              <View style={styles.flex} accessibilityLiveRegion="polite">
+                <Text style={styles.placeTitle}>{connection === "failed" ? "CavMaps is offline" : "Connecting to CavMaps…"}</Text>
+                {connection !== "connecting" && <Text style={styles.placeSubtitle}>
+                  {connection === "slow" ? "The server is waking up. This can take about a minute."
+                    : connection === "network" ? "Check your connection. We’re still trying."
+                    : checkedAt ? "Showing saved campus data. Check your connection." : "Check your connection and try again."}
+                </Text>}
+              </View>
+              <Pressable style={styles.cancelSearch} accessibilityRole="button" onPress={connection === "failed" ? retry : cancel}>
+                <Text style={styles.linkText}>{connection === "failed" ? "Retry" : "Cancel"}</Text>
+              </Pressable>
+            </View>
+          )}
           {!searching && error && <Text accessibilityLiveRegion="polite" style={styles.notice}>{error}</Text>}
           {searching && query.trim() ? <>
             <Text style={styles.sectionTitle}>Search results</Text>
@@ -417,7 +433,7 @@ export default function HomeScreen() {
             {recent.length > 0 && <><Text style={styles.sectionTitle}>Recently viewed</Text><View style={styles.placeGroup}>{recent.map(place => <PlaceRow key={place.id} place={place} onPress={() => selectPlace(place)} />)}</View></>}
           </>}
           <View style={styles.statusArea}>
-            {offline && <Pressable accessibilityRole="button" accessibilityLabel="Retry campus connection" onPress={() => void refresh(true)}><Text style={styles.notice}>{checkedAt ? `Offline · campus data saved ${new Date(checkedAt).toLocaleDateString()}` : "Campus information unavailable"} · Tap to retry</Text></Pressable>}
+            {offline && connection === "ready" && <Pressable accessibilityRole="button" accessibilityLabel="Retry campus connection" onPress={() => void refresh(true)}><Text style={styles.notice}>{checkedAt ? `Offline · campus data saved ${new Date(checkedAt).toLocaleDateString()}` : "Campus information unavailable"} · Tap to retry</Text></Pressable>}
             <View style={styles.statusLine}><Ionicons name={closures.stale ? "information-circle-outline" : "checkmark-circle-outline"} size={16} color={closures.stale ? UI.secondary : UI.green} /><Text style={styles.statusText}>{closures.stale ? "Live closures unavailable · follow posted signs" : closures.closures.length ? `${closures.closures.length} campus notice(s) · tap shaded areas` : "Campus closures are up to date"}</Text></View>
           </View>
         </ScrollView>

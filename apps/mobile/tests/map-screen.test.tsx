@@ -9,14 +9,17 @@ import type { ClosureSnapshot } from "../src/services/campus";
 
 const mockCamera = jest.requireMock("react-native-maps").mockCamera;
 const mockRefresh = jest.fn();
+const mockCancel = jest.fn();
+let mockConnection = "ready";
 let mockClosures: ClosureSnapshot;
 jest.mock("../src/hooks/useCampusData", () => ({
-  useCampusData: () => ({ buildings: require("./fixtures").buildings, offline: false, checkedAt: null, closures: mockClosures, refresh: mockRefresh }),
+  useCampusData: () => ({ buildings: require("./fixtures").buildings, offline: false, checkedAt: null, closures: mockClosures, refresh: mockRefresh, connection: mockConnection, retry: mockRefresh, cancel: mockCancel }),
 }));
 jest.mock("../src/hooks/useTransit", () => ({ useTransit: () => ({ catalog: null, live: {status:'unavailable',vehicles:[],routes:[],checkedAt:null}, arrivals:{status:'unavailable',arrivals:[],checkedAt:null},loading:false,offline:false,now:Date.now(),refresh:jest.fn() }) }));
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockConnection = "ready";
   mockClosures = { closures: [], stale: false, configured: true, checkedAt: null };
   jest.mocked(apiGet).mockResolvedValue({ results: [rice] });
   jest.mocked(apiPost).mockResolvedValue({ routes: [route] });
@@ -30,6 +33,23 @@ async function searchFor(query: string) {
   await fireEvent.changeText(screen.getByLabelText("Search campus places"), query);
   await waitFor(() => expect(screen.queryByText("Searching Grounds…")).toBeNull());
 }
+
+test("a slow wake keeps the map visible and offers cancel and retry", async () => {
+  mockConnection = "slow";
+  const view = await render(<HomeScreen />);
+  expect(screen.getByTestId("native-map")).toBeTruthy();
+  expect(screen.getByText("Connecting to CavMaps…")).toBeTruthy();
+  expect(screen.getByText(/server is waking up/)).toBeTruthy();
+  await press("Cancel");
+  expect(mockCancel).toHaveBeenCalledTimes(1);
+  mockConnection = "failed";
+  await view.rerender(<HomeScreen />);
+  await press("Retry");
+  expect(mockRefresh).toHaveBeenCalledTimes(1);
+  mockConnection = "ready";
+  await view.rerender(<HomeScreen />);
+  expect(screen.queryByText("Retry")).toBeNull();
+});
 
 test("bottom search opens, selects a place, and returns to browsing", async () => {
   await render(<HomeScreen />);

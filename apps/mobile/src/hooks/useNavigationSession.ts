@@ -41,7 +41,6 @@ export function useNavigationSession({ route, onLocation, onRoutes, startToken, 
       if(rerouting || !rerouteGate.current.shouldReroute(next))return;
       requestController=new AbortController();
       abortReroute.current=requestController;
-      const timeout=setTimeout(()=>requestController?.abort(),15000);
       rerouting=true;setMessage("Rerouting from your current location…");
       try {
         const destination=currentRoute.geometry.coordinates.at(-1);
@@ -58,7 +57,7 @@ export function useNavigationSession({ route, onLocation, onRoutes, startToken, 
         onRoutes(response.routes,selected.id);
       } catch {
         if(!cancelled)setMessage("Could not reroute. Keeping your route; will retry after 30 seconds while off route.");
-      } finally {clearTimeout(timeout);rerouting=false;}
+      } finally {rerouting=false;}
     }
     let lastFix = Date.now();
     const timer = setInterval(() => { setNow(Date.now()); if (Date.now()-lastFix>15000) { setMessage("Waiting for a fresh GPS signal. Progress paused."); setProgress(old => old ? { ...old, poorGps: true } : old); } }, 5000);

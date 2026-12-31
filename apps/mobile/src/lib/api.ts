@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 import Constants from "expo-constants";
 import { validateApiUrl } from "../../config/api-url.cjs";
 import { isDevice } from "expo-device";
+import { createReadiness } from "./readiness";
 
 function resolveApiUrl(): string {
   // Explicit URLs are used verbatim, including localhost for Android USB reverse.
@@ -36,15 +37,18 @@ function resolveApiUrl(): string {
 }
 
 export const API_URL = resolveApiUrl();
+export const backend = createReadiness(API_URL);
 
 const FRIENDLY = "Unable to load campus information. Please check your connection and try again.";
 
 export async function apiRequest(path: string, init: RequestInit = {}): Promise<Response> {
+  // Only the readiness probe retries. Dispatch each actual operation once.
+  await backend.ensure(init.signal);
+  if (init.signal?.aborted) throw new Error(FRIENDLY);
   const controller = new AbortController();
   const abort = () => controller.abort();
-  if(init.signal?.aborted)controller.abort();
   init.signal?.addEventListener("abort", abort, {once:true});
-  const timeout=setTimeout(abort,15000);
+  const timeout=setTimeout(abort, path === "/v1/route" ? 30000 : 15000);
   try { return await fetch(`${API_URL}${path}`, {...init, signal:controller.signal}); }
   catch {throw new Error(FRIENDLY);}
   finally {clearTimeout(timeout);init.signal?.removeEventListener("abort",abort);}
