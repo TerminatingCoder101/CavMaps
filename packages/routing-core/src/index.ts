@@ -48,6 +48,7 @@ export interface PathConstraints {
   objective?: "fastest" | "shortest";
   penalizedSegments?: Set<string>;
   isBlocked?: (from: number[], to: number[], mode: TravelMode) => boolean;
+  edgeFilter?: (edge: GraphEdge) => boolean;
   avoidStairs?: boolean;
   wheelchair?: boolean;
   /** Effective travel time = base * multiplier; closed edges are skipped. */
@@ -96,6 +97,7 @@ function edgeAllowed(edge: GraphEdge, constraints: PathConstraints): boolean {
   if (constraints.applyConstruction && edge.attributes?.constructionClosed) {
     return false;
   }
+  if (constraints.edgeFilter && !constraints.edgeFilter(edge)) return false;
   if (constraints.avoidStairs && edge.hasStairs) return false;
   if (constraints.wheelchair) {
     if (!edge.accessible || edge.hasStairs) return false;
@@ -152,16 +154,36 @@ export function aStar(
  * shift of all priorities, so its first pop also settles the optimal cost.
  */
 export function pathsToGoals(graph: RoutingGraph, startId: string, goalIds: string[], constraints: PathConstraints) {
+  return search(graph, [startId], goalIds, constraints, false);
+}
+
+/** Multi-source A* with distance to the nearest goal as an admissible bound. */
+export function closestPath(graph: RoutingGraph, starts: string[], goals: string[], constraints: PathConstraints) {
+  return search(graph, starts, goals, constraints, true).values().next().value;
+}
+
+function search(graph: RoutingGraph, starts: string[], goalIds: string[], constraints: PathConstraints, firstOnly: boolean) {
   const results = new Map<string, PathResult>();
   const remaining = new Set(goalIds.filter(id => graph.nodes.has(id)));
   const goal = graph.nodes.get(remaining.values().next().value ?? "");
-  if (!graph.nodes.has(startId) || !goal) return results;
+  if (!goal) return results;
   const maxSpeed = constraints.mode === "bike" ? 4.2 : constraints.mode === "drive" ? 13.9 : 1.4;
   const estimate = (a: GraphNode, b: GraphNode) => constraints.objective === "shortest" ? haversineMeters(a.lon,a.lat,b.lon,b.lat) : heuristic(a,b,maxSpeed);
   const open = new Frontier();
-  open.offer(startId, 0);
+  const targets = firstOnly ? [...remaining].map(id => graph.nodes.get(id)!) : [];
+  function lowerBound(node: GraphNode) {
+    if (!firstOnly) return estimate(node, goal!);
+    let min = Infinity;
+    for (const target of targets) min = Math.min(min,estimate(node,target));
+    return min;
+  }
   const scores = new Map<string, { cost: number; distance: number; time: number; via?: GraphEdge }>();
-  scores.set(startId, { cost: 0, distance: 0, time: 0 });
+  for (const startId of starts) {
+    const node = graph.nodes.get(startId);
+    if (!node) continue;
+    scores.set(startId, { cost: 0, distance: 0, time: 0 });
+    open.offer(startId, firstOnly ? lowerBound(node) : 0);
+  }
 
   for (;;) {
     const current = open.pop();
@@ -175,7 +197,7 @@ export function pathsToGoals(graph: RoutingGraph, startId: string, goalIds: stri
       }
       results.set(current, { nodeIds: nodeIds.reverse(), edgeIds: edgeIds.reverse(),
         distanceMeters: score.distance, durationSeconds: score.time });
-      if (!remaining.size) return results;
+      if (firstOnly || !remaining.size) return results;
     }
 
     const edges = graph.outgoing.get(current) ?? [];
@@ -195,7 +217,7 @@ export function pathsToGoals(graph: RoutingGraph, startId: string, goalIds: stri
       }
       scores.set(edge.to, { cost: tentative, distance: score.distance + edge.distanceMeters,
         time: score.time + time, via: edge });
-      open.offer(edge.to, tentative + estimate(neighbor, goal));
+      open.offer(edge.to, tentative + lowerBound(neighbor));
     }
   }
 }

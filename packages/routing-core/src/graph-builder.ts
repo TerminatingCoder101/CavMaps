@@ -140,7 +140,8 @@ export function buildModeGraph(features: LineFeature[], mode: "walk" | "bike" | 
         bidirectional: !directional,
         hasStairs: stairs,
         hasElevator: false,
-        accessible: !stairs,
+        accessible: !stairs && props.wheelchair !== "no" && props.wheelchair !== "limited"
+          && props.indoor !== "yes" && !props.barrier && props.accessible !== false,
         attributes: {
           roadType: highway,
           oneWay: Boolean(props.oneWay),

@@ -14,6 +14,7 @@ import {
   type PathConstraints,
 } from "@cavmaps/routing-core";
 import { penalizeRoute, rankRoutes } from "./alternatives.js";
+import { createAccessRouter } from "./access.js";
 import { createVehicleRouter } from "./vehicle.js";
 import type { DataStore } from "../data/store.js";
 import { isDeepStrictEqual } from "node:util";
@@ -51,7 +52,7 @@ export function resolvePoint(
 // The search index is also an engine input when resolving location IDs.
 // Compare immutable snapshots in batches so other requests can run between them.
 export async function refreshRoutingEngine(engine: RoutingEngine, previous: DataStore, next: DataStore) {
-  for (const key of ['paths', 'roads', 'bike', 'searchIndex'] as const) {
+  for (const key of ['paths', 'roads', 'bike', 'buildings', 'entrances', 'searchIndex'] as const) {
     const a = key === 'searchIndex' ? previous.searchIndex : previous[key].features;
     const b = key === 'searchIndex' ? next.searchIndex : next[key].features;
     if (a.length !== b.length) return createRoutingEngine(next);
@@ -67,6 +68,7 @@ export function createRoutingEngine(store: DataStore): RoutingEngine {
   const features = store.paths.features as LineFeature[];
   const { graph, stats } = buildWalkGraph(features);
   const walkIndex = NodeSpatialIndex.fromGraph(graph);
+  const accessRoute = createAccessRouter(store, graph, walkIndex);
   const vehicleRoute = createVehicleRouter(store, graph, walkIndex);
 
   console.log(
@@ -97,19 +99,7 @@ export function createRoutingEngine(store: DataStore): RoutingEngine {
       if (req.mode === "bike" || req.mode === "drive") return vehicleRoute(origin, destination, req.mode, isBlocked);
       if (req.mode !== "walk") return { status: 400, error: "Unknown travel mode" };
 
-      const [olon, olat] = origin.coordinates;
-      const [dlon, dlat] = destination.coordinates;
-      const start = walkIndex.nearest(olon, olat, 400);
-      const goal = walkIndex.nearest(dlon, dlat, 400);
-      if (!start || !goal) {
-        return {
-          status: 404,
-          error:
-            "No nearby pedestrian path found. Try a location closer to campus walkways.",
-        };
-      }
-
-      const constraints = {
+      const base = {
         mode: "walk" as const,
         isBlocked,
         avoidStairs: req.accessibility?.avoidStairs ?? false,
@@ -118,12 +108,17 @@ export function createRoutingEngine(store: DataStore): RoutingEngine {
         applyTraffic: false,
       };
 
-      // The campus walk builder creates bidirectional edges. An isolated stair
-      // landing cannot be reached without stairs, even with no closures.
-      const stairsOnly = (id: string) => graph.outgoing.get(id)?.every(edge => edge.hasStairs);
-      const needsStairs = start.id !== goal.id && (stairsOnly(start.id) || stairsOnly(goal.id));
-      const path = needsStairs && (constraints.avoidStairs || constraints.wheelchair)
-        ? null : aStar(graph, start.id, goal.id, constraints);
+      const restricted = base.avoidStairs || base.wheelchair;
+      const access = restricted ? accessRoute(req, origin, destination, base) : undefined;
+      if (restricted && !access) return {
+        status: 404,
+        error: "No connected stair-free outdoor path could be confirmed. Try a mapped walkway or another entrance.",
+      };
+      const constraints = access?.constraints ?? base;
+      const start = access?.start ?? walkIndex.nearest(...origin.coordinates, 400);
+      const goal = access?.goal ?? walkIndex.nearest(...destination.coordinates, 400);
+      if (!start || !goal) return {status:404,error:"No nearby pedestrian path found. Try a location closer to campus walkways."};
+      const path = access?.path ?? aStar(graph, start.id, goal.id, constraints);
       if (!path) {
         return {
           status: 404,
@@ -145,12 +140,14 @@ export function createRoutingEngine(store: DataStore): RoutingEngine {
           accessibility: {
             stairs: edges.some(e => e.hasStairs),
             elevators: false,
-            wheelchairFriendly: edges.every(e => e.accessible && !e.hasStairs),
+            // Stair data alone cannot establish wheelchair suitability.
+            wheelchairFriendly: false,
           },
         },
       ];
 
-      if (!needsStairs && !constraints.wheelchair && (req.alternatives || req.accessibility?.avoidStairs === undefined)) {
+      const stairsOnly = (id:string) => graph.outgoing.get(id)?.every(e=>e.hasStairs);
+      if (!restricted && !stairsOnly(start.id) && !stairsOnly(goal.id) && edges.some(e=>e.hasStairs || !e.accessible) && (req.alternatives || req.accessibility?.avoidStairs === undefined)) {
         const accessiblePath = aStar(graph, start.id, goal.id, {
           ...constraints,
           avoidStairs: true,
@@ -163,7 +160,7 @@ export function createRoutingEngine(store: DataStore): RoutingEngine {
           const alt = pathToWalkInstructions(graph, accessiblePath, "walk");
           options.push({
             id: "walk-accessible",
-            label: "Accessible",
+            label: "Stair-free",
             mode: "walk",
             distanceMeters: accessiblePath.distanceMeters,
             durationSeconds: accessiblePath.durationSeconds,
@@ -172,7 +169,7 @@ export function createRoutingEngine(store: DataStore): RoutingEngine {
             accessibility: {
               stairs: false,
               elevators: false,
-              wheelchairFriendly: true,
+              wheelchairFriendly: false,
             },
           });
         }
@@ -192,7 +189,13 @@ export function createRoutingEngine(store: DataStore): RoutingEngine {
         options.push(option);
         for(const segment of penalizeRoute(option))penalties.add(segment);
       }
-      return rankRoutes(options);
+      const ranked = rankRoutes(options);
+      if (access) for (const route of ranked) {
+        route.accessibility = {stairs:false, elevators:false, wheelchairFriendly:false, notice:access.notice};
+        const last = route.steps.at(-1);
+        if(last?.maneuver==="arrive") last.instruction="Arrive at the outdoor route endpoint";
+      }
+      return ranked;
     },
   };
 }

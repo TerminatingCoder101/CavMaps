@@ -1,4 +1,4 @@
-const routingFields = ['osmId','highway','name','oneWay','oneway','oneway:bicycle','surface','stairs','footway','foot','bicycle','access','motor_vehicle','motorcar','vehicle','indoor','wheelchair'];
+const routingFields = ['osmId','highway','name','oneWay','oneway','oneway:bicycle','surface','stairs','footway','foot','bicycle','access','motor_vehicle','motorcar','vehicle','indoor','wheelchair','barrier','accessible'];
 const geometry = "ST_SetSRID(ST_GeomFromGeoJSON((j->'geometry')::text),4326)";
 const rows = "FROM jsonb_array_elements($1::jsonb) j";
 const prop = key => `j->'properties'->>'${key}'`;

@@ -97,12 +97,14 @@ test("category shortcuts search and empty results have a cancel path", async () 
 test("Start here routes without GPS, preserves accessibility, and previews steps", async () => {
   await render(<HomeScreen />);
   await press("Select Rice Hall"); await press("Start here"); await press("Select The Rotunda");
-  await fireEvent.press(screen.getByRole("checkbox", { name: "Accessible route, avoid stairs" }));
+  jest.mocked(apiPost).mockResolvedValueOnce({routes:[{...route,accessibility:{notice:"Outdoor path, entrance unverified"}}]});
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Stair-free outdoor route" }));
   await press("Get directions");
   expect(apiPost).toHaveBeenCalledWith("/v1/route", expect.objectContaining({
-    origin: rice.position, destination: rotunda.position, mode: "walk", accessibility: { avoidStairs: true, wheelchair: true },
+    origin: {locationId: rice.id}, destination: {locationId: rotunda.id}, mode: "walk", accessibility: { avoidStairs: true, wheelchair: true },
   }), expect.any(AbortSignal));
   expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+  expect(screen.getByText("Outdoor path, entrance unverified")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Fastest, 10 minutes", selected: true })).toBeTruthy();
   expect(mockCamera.fitToCoordinates).toHaveBeenCalled();
   await press("Next step");

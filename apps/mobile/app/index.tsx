@@ -220,7 +220,10 @@ export default function HomeScreen() {
         origin = { latitude: pos.coords.latitude, longitude: pos.coords.longitude }; setUserCoord(origin);
       }
       const data = await apiPost<{ routes: RouteOption[] }>("/v1/route", {
-        origin: { type: "Point", coordinates: [origin.longitude, origin.latitude] }, destination: selected.position, mode,
+        origin: mode === "walk" && accessible && startingPlace?.kind === "building"
+          ? { locationId: startingPlace.id } : { type: "Point", coordinates: [origin.longitude, origin.latitude] },
+        destination: mode === "walk" && accessible && selected.kind === "building"
+          ? { locationId: selected.id } : selected.position, mode,
         accessibility: mode === "walk" ? { avoidStairs: accessible, wheelchair: accessible } : undefined, alternatives: true,
       }, request.signal);
       if (request.signal.aborted || routeRequest.current !== request) return;
@@ -334,8 +337,12 @@ export default function HomeScreen() {
         {userCoord && <UserLocationMarker coordinate={userCoord} heading={deviceHeading} cameraHeading={heading} />}
         {routeCoords.length > 1 && <Polyline coordinates={routeCoords} strokeColor="#164A83" strokeWidth={9} />}
         {routeCoords.length > 1 && <Polyline coordinates={routeCoords} strokeColor={UI.blue} strokeWidth={5} />}
-        {startingPlace && <Marker coordinate={coordinate(startingPlace)} pinColor={UI.green} title={`From ${startingPlace.title}`} />}
-        {selected && <Marker coordinate={coordinate(selected)} pinColor="#FF6964" title={selected.title} />}
+        {activeRoute?.accessibility?.notice && routeCoords.length > 1 && <>
+        <Marker coordinate={routeCoords[0]!} pinColor={UI.green} title="Outdoor route start" />
+        <Marker coordinate={routeCoords.at(-1)!} pinColor="#FF6964" title="Outdoor route end" />
+      </>}
+      {!activeRoute?.accessibility?.notice && startingPlace && <Marker coordinate={coordinate(startingPlace)} pinColor={UI.green} title={`From ${startingPlace.title}`} />}
+        {!activeRoute?.accessibility?.notice && selected && <Marker coordinate={coordinate(selected)} pinColor="#FF6964" title={selected.title} />}
       </MapView>
       {!navigating && !searching && sheetPosition !== "expanded" && <View pointerEvents="box-none" style={[styles.topBar, { top: insets.top + 8, left: Math.max(14, insets.left + 8) }]}>
         <MapSurface style={styles.brandPill}><Ionicons name="navigate" size={16} color={UI.blue} /><Text style={styles.brand}>CavMaps</Text></MapSurface>
@@ -404,7 +411,7 @@ export default function HomeScreen() {
               <Ionicons name={item.icon} size={23} color={mode === item.value ? UI.blue : UI.secondary} /><Text style={[styles.modeLabel, mode === item.value && styles.activeText]}>{item.label}</Text>
             </Pressable>)}</View>
             <View style={styles.originRow}><Ionicons name="location" size={17} color={UI.green} /><Text style={styles.originText} numberOfLines={2}>From {startingPlace?.title ?? "My Location"}</Text>{startingPlace && <Pressable accessibilityRole="button" accessibilityLabel="Use my location as starting point" hitSlop={10} onPress={() => { setStartingPlace(null); invalidateRoutes(); }}><Ionicons name="close-circle" size={21} color={UI.secondary} /></Pressable>}</View>
-            {mode === "walk" && <Pressable accessibilityRole="checkbox" accessibilityLabel="Accessible route, avoid stairs" accessibilityState={{ checked: accessible }} style={styles.accessibleRow} onPress={() => { invalidateRoutes(); setAccessible(!accessible); }}><Ionicons name={accessible ? "checkbox" : "square-outline"} size={23} color={accessible ? UI.blue : UI.secondary} /><Text style={styles.bodyText}>Accessible route · avoid stairs</Text></Pressable>}
+            {mode === "walk" && <Pressable accessibilityRole="checkbox" accessibilityLabel="Stair-free outdoor route" accessibilityState={{ checked: accessible }} style={styles.accessibleRow} onPress={() => { invalidateRoutes(); setAccessible(!accessible); }}><Ionicons name={accessible ? "checkbox" : "square-outline"} size={23} color={accessible ? UI.blue : UI.secondary} /><Text style={styles.bodyText}>Stair-free outdoor route</Text></Pressable>}
             {mode === "drive" && <Text style={styles.notice}>Parking is not guaranteed. Local routes may not include turn restrictions.</Text>}
             {mode === 'transit' && <Text style={styles.notice}>UTS trips include walking to stops and up to one transfer. Times are schedule estimates; check live stop arrivals before boarding.</Text>}
             <View style={styles.actions}>
@@ -413,7 +420,7 @@ export default function HomeScreen() {
               </Pressable>
               <Pressable accessibilityRole="button" style={styles.secondaryButton} onPress={() => { setStartingPlace(selected); closePlace(); }}><Ionicons name="flag-outline" color={UI.blue} size={19} /><Text style={styles.linkText}>Start here</Text></Pressable>
             </View>
-            {routes.length > 0 && <View style={styles.routeList} onLayout={event => scrollRef.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: true })}>{routes.map(route => <View key={route.id} style={[styles.routeCard, styles.routeOptionRow, activeRoute?.id === route.id && styles.activeRoute]}><Pressable style={styles.flex} accessibilityRole="button" accessibilityLabel={`${route.label}, ${Math.max(1, Math.round(route.durationSeconds / 60))} minutes`} accessibilityState={{ selected: activeRoute?.id === route.id }} onPress={() => { setGoRequest(null); setActiveRouteId(route.id); }}>
+            {routes.length > 0 && <View style={styles.routeList} onLayout={event => scrollRef.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: true })}>{activeRoute?.accessibility?.notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{activeRoute.accessibility.notice}</Text>}{routes.map(route => <View key={route.id} style={[styles.routeCard, styles.routeOptionRow, activeRoute?.id === route.id && styles.activeRoute]}><Pressable style={styles.flex} accessibilityRole="button" accessibilityLabel={`${route.label}, ${Math.max(1, Math.round(route.durationSeconds / 60))} minutes`} accessibilityState={{ selected: activeRoute?.id === route.id }} onPress={() => { setGoRequest(null); setActiveRouteId(route.id); }}>
               <View style={styles.routeHeading}><Text style={styles.routeTime}>{Math.max(1, Math.round(route.durationSeconds / 60))} <Text style={styles.routeUnit}>min</Text></Text><Ionicons name={activeRoute?.id === route.id ? "checkmark-circle" : "ellipse-outline"} size={24} color={activeRoute?.id === route.id ? UI.blue : UI.secondary} /></View>
               <Text style={styles.bodyText}>{route.label} · {formatDistance(route.distanceMeters)}</Text>
               {route.mode === "drive" && <Text style={styles.placeSubtitle}>{route.traffic?.status === "live" ? `Live traffic · +${Math.round((route.traffic.delaySeconds ?? 0) / 60)} min` : "Live traffic unavailable · estimated"}</Text>}

@@ -365,6 +365,8 @@ function filterHighwayFeatures(
         name: el.tags.name || el.tags.official_name || el.tags.short_name || el.tags.ref,
         footway: el.tags.footway,
         indoor: el.tags.indoor,
+        wheelchair: el.tags.wheelchair,
+        barrier: el.tags.barrier,
         oneWay: el.tags.oneway === "yes",
         oneway: el.tags.oneway ?? (el.tags.junction === "roundabout" ? "yes" : "no"),
         "oneway:bicycle": el.tags["oneway:bicycle"],
@@ -452,8 +454,7 @@ function entranceFeatures(elements: OsmElement[]) {
       properties: {
         id: `entrance-${el.id}`,
         entrance: el.tags.entrance,
-        accessible:
-          el.tags.wheelchair === "yes" || el.tags.entrance === "main",
+        accessible: el.tags.wheelchair === "yes",
         name: el.tags.name,
         source: "osm",
       },

@@ -205,3 +205,101 @@ test('stairs-only endpoints remain walkable but cannot serve a wheelchair route'
     assert.ok(Array.isArray(engine.route({...req,accessibility,destination:point(b)})));
   }
 });
+
+const stairFree = {mode:'walk' as const, accessibility:{wheelchair:true,avoidStairs:true},alternatives:true};
+function accessFixture() {
+  const data=fixture();
+  const upper=(p:number[])=>[p[0]!,38.0302];
+  const box=(id:string,p:number[],dx:number)=>({
+    type:'Feature',properties:{id,centroid:point([p[0]!+dx/2,38.0301])},
+    geometry:{type:'Polygon',coordinates:[[p,upper(p),upper([p[0]!+dx]),[p[0]!+dx,38.03],p]]},
+  });
+  data.buildings=fc([box('west',a,-0.0002),box('east',c,0.0002)]);
+  data.searchIndex=['west','east'].map((id,i)=>({id,kind:'building',title:id,score:1,
+    position:point([i?-78.5079:-78.5101,38.0301])}));
+  data.paths=fc([line('low',[a,b,c]),line('high',[upper(a),[-78.509,38.0305],upper(c)])]);
+  data.entrances=fc([['west',upper(a)],['east',upper(c)]].map(([buildingId,coordinates])=>({
+    properties:{buildingId,source:'uva',accessible:true},geometry:point(coordinates as number[]),
+  })));
+  return data;
+}
+const across={...stairFree,origin:{locationId:'west'},destination:{locationId:'east'}};
+
+test('prefer linked accessible doors at both ends, reassess closures and never reuse a blocked route',()=>{
+  const engine=createRoutingEngine(accessFixture());
+  const result=engine.route(across);
+  assert.ok(Array.isArray(result));
+  assert.equal(result[0]!.geometry.coordinates[0]![1],38.0302);
+  assert.equal(result[0]!.geometry.coordinates.at(-1)![1],38.0302);
+  assert.match(result[0]!.accessibility!.notice!,/verified accessible entrance/);
+  const detour=engine.route(across,(from,to)=>from[1]!>38.0304||to[1]!>38.0304);
+  assert.ok(Array.isArray(detour));
+  assert.ok(detour.every(r=>r.geometry.coordinates.every(p=>p[1]===38.03)));
+  assert.match(detour[0]!.accessibility!.notice!,/entrance unverified/);
+  assert.ok(!Array.isArray(engine.route(across,()=>true)));
+  assert.deepEqual(engine.route(across),result);
+});
+
+test('legacy OSM main flags cannot verify doors even if linked later',async()=>{
+  const {applyTransitSnapshot}=await import('../src/data/store.js');
+  const data=accessFixture();
+  const doors=data.entrances.features as {properties:Record<string,unknown>}[];
+  for(const door of doors) Object.assign(door.properties,{source:'osm',entrance:'main'});
+  const snapshot=applyTransitSnapshot(data);
+  assert.ok(doors.every(d=>d.properties.accessible===null));
+  const routes=createRoutingEngine(snapshot).route(across);
+  assert.ok(Array.isArray(routes) && routes.length>0);
+  assert.ok(routes.every(r=>r.accessibility?.notice?.includes('unverified') && !r.accessibility.wheelchairFriendly));
+  const ordinary=createRoutingEngine(snapshot).route({...across,accessibility:undefined});
+  assert.ok(Array.isArray(ordinary) && ordinary.every(r=>!r.accessibility?.wheelchairFriendly));
+});
+
+test('disconnected paths, inaccessible buildings and missing metadata fail conservatively',()=>{
+  const data=accessFixture();
+  data.entrances=fc([]);
+  data.paths=fc([line('west',[a,b]),line('east',[c,[-78.5085,38.03]])]);
+  assert.ok(!Array.isArray(createRoutingEngine(data).route(across)));
+  data.paths=fc([line('low',[a,b,c])]);
+  const route=createRoutingEngine(data).route(across);
+  assert.ok(Array.isArray(route));
+  assert.ok(route.every(r=>!r.accessibility?.wheelchairFriendly && r.accessibility?.notice?.includes('unverified')));
+  Object.assign((data.buildings.features[1] as {properties:object}).properties,{wheelchair:'no'});
+  assert.ok(!Array.isArray(createRoutingEngine(data).route(across)));
+});
+
+test('do not bridge stairs, unmapped gaps, walls, barriers or motor roads',()=>{
+  const req={...stairFree,origin:point(a),destination:point(c)};
+  for(const tags of [{highway:'steps'},{highway:'primary'},{wheelchair:'no'},{barrier:'fence'},{indoor:'yes'}]){
+    const data=fixture();
+    data.paths=fc([line('bad',[a,b],tags),line('good',[b,c])]);
+    assert.ok(!Array.isArray(createRoutingEngine(data).route(req)));
+  }
+  const data=fixture();
+  data.paths=fc([line('path',[a,c])]);
+  assert.ok(!Array.isArray(createRoutingEngine(data).route({...req,origin:point([-78.51004,38.03])})));
+  data.buildings=fc([{properties:{id:'wall'},geometry:{type:'Polygon',coordinates:[
+    [[-78.5095,38.0299],[-78.5085,38.0299],[-78.5085,38.0301],[-78.5095,38.0301],[-78.5095,38.0299]]
+  ]}}]);
+  assert.ok(!Array.isArray(createRoutingEngine(data).route(req)));
+});
+
+test('campus stair-free routes use mapped outdoor paths at Rotunda, Newcomb and Clemons',()=>{
+  const store=loadDataStore(), engine=createRoutingEngine(store);
+  const [rotunda,newcomb,clemons]=['The Rotunda','Newcomb Hall','Clemons Library'].map(title=>
+    store.searchIndex.find(x=>x.title===title && x.kind==='building')!);
+  for(const [from,to] of [[rotunda,newcomb],[newcomb,rotunda],[newcomb,clemons]] as const){
+    const result=engine.route({...stairFree,origin:{locationId:from!.id},destination:{locationId:to!.id}});
+    assert.ok(Array.isArray(result));
+    assert.ok(result.length>=2);
+    for(const route of result){
+      assert.match(route.accessibility!.notice!,/entrance unverified/);
+      assert.ok(!route.steps.some(step=>step.maneuver==='stairs'));
+      const coords=route.geometry.coordinates;
+      assert.notDeepEqual(coords[0],from!.position.coordinates);
+      assert.notDeepEqual(coords.at(-1),to!.position.coordinates);
+      const ids=coords.map(p=>`n:${p[0]!.toFixed(5)},${p[1]!.toFixed(5)}`);
+      for(let i=1;i<ids.length;i++) assert.ok(engine.walkGraph.outgoing.get(ids[i-1]!)?.some(e=>
+        e.to===ids[i] && e.accessible && !e.hasStairs && ['path','pedestrian','footway','crossing'].includes(e.attributes!.roadType!)));
+    }
+  }
+});

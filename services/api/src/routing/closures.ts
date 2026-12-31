@@ -2,13 +2,16 @@ import type { CampusClosure } from '../data/closures.js';
 import type { TravelMode } from '@cavmaps/types';
 type Point=number[];
 const cross=(a:Point,b:Point,c:Point)=>(b[0]!-a[0]!)*(c[1]!-a[1]!)-(b[1]!-a[1]!)*(c[0]!-a[0]!);
-function onSegment(a:Point,b:Point,p:Point) {
+export function onSegment(a:Point,b:Point,p:Point) {
   return Math.abs(cross(a,b,p))<1e-12 && p[0]!>=Math.min(a[0]!,b[0]!)-1e-10 && p[0]!<=Math.max(a[0]!,b[0]!)+1e-10 && p[1]!>=Math.min(a[1]!,b[1]!)-1e-10 && p[1]!<=Math.max(a[1]!,b[1]!)+1e-10;
 }
-function intersects(a:Point,b:Point,c:Point,d:Point) {
-  return (cross(a,b,c)*cross(a,b,d)<0 && cross(c,d,a)*cross(c,d,b)<0) || onSegment(a,b,c) || onSegment(a,b,d) || onSegment(c,d,a) || onSegment(c,d,b);
+export function crosses(a:Point,b:Point,c:Point,d:Point) {
+  return cross(a,b,c)*cross(a,b,d)<0 && cross(c,d,a)*cross(c,d,b)<0;
 }
-function inside(point:Point,ring:Point[]) {
+function intersects(a:Point,b:Point,c:Point,d:Point) {
+  return crosses(a,b,c,d) || onSegment(a,b,c) || onSegment(a,b,d) || onSegment(c,d,a) || onSegment(c,d,b);
+}
+export function inside(point:Point,ring:Point[]) {
   let found=false;
   for(let i=0,j=ring.length-1;i<ring.length;j=i++) {
     const a=ring[i]!,b=ring[j]!;

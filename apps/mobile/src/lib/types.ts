@@ -73,5 +73,6 @@ export interface RouteOption {
     stairs: boolean;
     elevators: boolean;
     wheelchairFriendly: boolean;
+    notice?: string;
   };
 }

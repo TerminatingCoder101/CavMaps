@@ -63,6 +63,12 @@ export async function apiPost<T>(path:string,body:unknown,signal?:AbortSignal):P
   if(!res.ok) {
     // Only local messages: never render untrusted server/SQL/provider error text.
     const messages:Record<number,string>={400:"Choose valid campus locations.",404:"No route is available between these locations with the current restrictions.",429:"Too many requests. Please wait a moment and try again.",501:"UTS trip planning is not available yet.",503:"Current campus restrictions could not be checked. Please try again shortly."};
+    if (path === '/v1/route' && res.status === 404 && body && typeof body === 'object' &&
+        'mode' in body && body.mode === 'walk' && 'accessibility' in body) {
+      const access = body.accessibility as {wheelchair?:boolean;avoidStairs?:boolean} | undefined;
+      if (access?.wheelchair || access?.avoidStairs) throw new Error(
+        'No connected stair-free path could be confirmed. Choose a building or a mapped walkway as your starting point.');
+    }
     if (path === '/v1/route' && body && typeof body === 'object' && 'mode' in body && body.mode === 'transit') {
       if (res.status === 404) throw new Error('No UTS trip was found in the next two hours with nearby stops and at most one transfer. Try walking or check the UTS route map.');
       if (res.status === 503) throw new Error('UTS schedule or campus closure information is unavailable. Try again shortly.');
